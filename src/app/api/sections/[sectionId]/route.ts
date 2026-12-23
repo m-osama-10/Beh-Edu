@@ -3,24 +3,25 @@
  * DELETE /api/sections/[sectionId]
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSupabase } from "@/lib/supabase";
+import { queryOne, updateOne, deleteRows } from "@/lib/db-direct";
 import { getSessionUser, getTeacherForUser } from "@/lib/session";
 
 async function verifyOwnership(
-  admin: ReturnType<typeof getAdminSupabase>,
   sectionId: string,
   userId: string,
   userRole: string,
-) {
-  const { data: section } = await admin
-    .from("sections")
-    .select("course_id, courses!inner(teacher_id)")
-    .eq("id", sectionId)
-    .single();
+): Promise<{ ok: boolean; status?: number; msg?: string }> {
+  const section = await queryOne<{ teacher_id: string }>(
+    `SELECT c.teacher_id
+     FROM sections s
+     JOIN courses c ON c.id = s.course_id
+     WHERE s.id = $1`,
+    [sectionId],
+  );
   if (!section) return { ok: false, status: 404, msg: "القسم غير موجود" };
   if (userRole === "ADMIN") return { ok: true };
   const teacher = await getTeacherForUser(userId);
-  if (!teacher || teacher.id !== (section.courses as unknown as { teacher_id: string }).teacher_id) {
+  if (!teacher || teacher.id !== section.teacher_id) {
     return { ok: false, status: 403, msg: "غير مصرح" };
   }
   return { ok: true };
@@ -35,25 +36,20 @@ export async function PATCH(
     const user = await getSessionUser(request);
     if (!user) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
 
-    const admin = getAdminSupabase();
-    const check = await verifyOwnership(admin, sectionId, user.id, user.role);
+    const check = await verifyOwnership(sectionId, user.id, user.role);
     if (!check.ok) return NextResponse.json({ error: check.msg }, { status: check.status! });
 
     const body = await request.json();
-    const { title, description, sort_order } = body;
     const update: Record<string, unknown> = {};
-    if (title !== undefined) update.title = title;
-    if (description !== undefined) update.description = description;
-    if (sort_order !== undefined) update.sort_order = sort_order;
+    if (body.title !== undefined) update.title = body.title;
+    if (body.description !== undefined) update.description = body.description;
+    if (body.sort_order !== undefined) update.sort_order = body.sort_order;
+    if (Object.keys(update).length === 0) {
+      return NextResponse.json({ error: "لا توجد حقول للتحديث" }, { status: 400 });
+    }
 
-    const { data, error } = await admin
-      .from("sections")
-      .update(update)
-      .eq("id", sectionId)
-      .select()
-      .single();
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ section: data });
+    const section = await updateOne("sections", update, "id = $1", [sectionId]);
+    return NextResponse.json({ section });
   } catch (err) {
     console.error("Update section error:", err);
     return NextResponse.json({ error: "حدث خطأ" }, { status: 500 });
@@ -69,12 +65,10 @@ export async function DELETE(
     const user = await getSessionUser(request);
     if (!user) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
 
-    const admin = getAdminSupabase();
-    const check = await verifyOwnership(admin, sectionId, user.id, user.role);
+    const check = await verifyOwnership(sectionId, user.id, user.role);
     if (!check.ok) return NextResponse.json({ error: check.msg }, { status: check.status! });
 
-    const { error } = await admin.from("sections").delete().eq("id", sectionId);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await deleteRows("sections", "id = $1", [sectionId]);
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("Delete section error:", err);

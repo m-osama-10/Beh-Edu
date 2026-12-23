@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useRouterStore } from "@/store/router-store";
+import { useAuthStore } from "@/store/auth-store";
 import { useFavoritesStore, useEnrolledStore, useCartStore } from "@/store/app-stores";
 import { RatingStars } from "@/components/shared/rating-stars";
 import { DataSaverBadge, ProtectedContentBadge } from "@/components/shared/data-saver-badge";
@@ -35,20 +36,38 @@ import {
   Leaf,
 } from "lucide-react";
 import {
-  getCourseById,
-  getReviewsByCourse,
   formatPrice,
   formatDuration,
   formatNumber,
   formatRelativeTime,
 } from "@/data/mock-data";
 import { toast } from "sonner";
+import { getCourse, enrollInCourse } from "@/lib/teacher-api";
+import { adaptDbCourse } from "@/lib/course-adapter";
+import { Loader2 } from "lucide-react";
+import type { Course } from "@/types";
 
 export function CourseDetailPage() {
   const route = useRouterStore((s) => s.route);
   const navigate = useRouterStore((s) => s.navigate);
+  const { user } = useAuthStore();
   const courseId = route.params?.courseId ?? "";
-  const course = getCourseById(courseId);
+
+  const [course, setCourse] = useState<Course | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    getCourse(courseId).then(({ data }) => {
+      if (cancelled) return;
+      setLoading(false);
+      setCourse(data?.course ? adaptDbCourse(data.course as unknown as Record<string, unknown>) : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId]);
 
   const isFavorite = useFavoritesStore((s) => (course ? s.isFavorite(course.id) : false));
   const toggleFavorite = useFavoritesStore((s) => s.toggle);
@@ -57,8 +76,17 @@ export function CourseDetailPage() {
   const addToCart = useCartStore((s) => s.addToCart);
 
   const [activeTab, setActiveTab] = useState("overview");
+  const [enrolling, setEnrolling] = useState(false);
 
-  const reviews = useMemo(() => (course ? getReviewsByCourse(course.id) : []), [course]);
+  const reviews = useMemo(() => [], []);
+
+  if (loading) {
+    return (
+      <div className="container mx-auto flex items-center justify-center px-4 py-32">
+        <Loader2 className="h-10 w-10 animate-spin text-primary" />
+      </div>
+    );
+  }
 
   if (!course) {
     return (
@@ -83,14 +111,29 @@ export function CourseDetailPage() {
     return { stars, count, pct };
   });
 
-  const handleEnroll = () => {
+  const handleEnroll = async () => {
     if (isEnrolled) {
       const firstLesson = course.sections[0]?.lessons[0];
       if (firstLesson) navigate("watch", { courseId: course.id, lessonId: firstLesson.id });
       return;
     }
+    if (!user) {
+      navigate("login");
+      return;
+    }
+    if (user.role !== "STUDENT") {
+      toast.info("التسجيل متاح للطلاب فقط");
+      return;
+    }
+    setEnrolling(true);
+    const { error } = await enrollInCourse(course.id);
+    setEnrolling(false);
+    if (error) {
+      toast.error(error);
+      return;
+    }
     enroll(course.id);
-    toast.success("تم التسجيل في الكورس بنجاح! 🎉");
+    toast.success("تم التسجيل في الكورس بنجاح!");
     const firstLesson = course.sections[0]?.lessons[0];
     if (firstLesson) navigate("watch", { courseId: course.id, lessonId: firstLesson.id });
   };
@@ -478,6 +521,7 @@ export function CourseDetailPage() {
                   size="lg"
                   className="w-full bg-brand-gradient"
                   onClick={handleEnroll}
+                  disabled={enrolling}
                 >
                   {isEnrolled ? (
                     <>
@@ -486,6 +530,7 @@ export function CourseDetailPage() {
                     </>
                   ) : (
                     <>
+                      {enrolling && <Loader2 className="ms-2 h-5 w-5 animate-spin" />}
                       <ShoppingCart className="ms-2 h-5 w-5" />
                       اشترك الآن
                     </>

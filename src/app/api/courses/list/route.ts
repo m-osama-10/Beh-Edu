@@ -5,7 +5,7 @@
  * Query params: subjectId, gradeId, level, q (search), sort, limit, offset
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSupabase } from "@/lib/supabase";
+import { queryMany } from "@/lib/db-direct";
 
 export async function GET(request: NextRequest) {
   try {
@@ -15,77 +15,56 @@ export async function GET(request: NextRequest) {
     const level = searchParams.get("level");
     const q = searchParams.get("q");
     const sort = searchParams.get("sort") ?? "newest";
-    const limit = parseInt(searchParams.get("limit") ?? "50");
-    const offset = parseInt(searchParams.get("offset") ?? "0");
+    const limit = Math.min(parseInt(searchParams.get("limit") ?? "50", 10) || 50, 100);
+    const offset = Math.max(parseInt(searchParams.get("offset") ?? "0", 10) || 0, 0);
 
-    const admin = getAdminSupabase();
-    let query = admin
-      .from("courses")
-      .select(`
-        *,
-        subjects:subject_id(id, name, name_en, icon, color),
-        grades:grade_id(id, name, name_en, level),
-        teachers:teacher_id(id, title, bio, specialization, rating, total_students, user_id)
-      `)
-      .eq("is_published", true);
+    const conditions: string[] = ["c.is_published = TRUE"];
+    const values: unknown[] = [];
+    const add = (clause: string, value: unknown) => {
+      values.push(value);
+      // Reuse the same parameter index for every ? in the clause
+      conditions.push(clause.replace(/\?/g, `$${values.length}`));
+    };
 
-    if (subjectId) query = query.eq("subject_id", subjectId);
-    if (gradeId) query = query.eq("grade_id", gradeId);
-    if (level) query = query.eq("level", level);
-    if (q) query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
+    if (subjectId) add("c.subject_id = ?", subjectId);
+    if (gradeId) add("c.grade_id = ?", gradeId);
+    if (level) add("c.level = ?", level);
+    if (q) add("(c.title ILIKE ? OR c.description ILIKE ?)", `%${q}%`);
 
-    switch (sort) {
-      case "rating":
-        query = query.order("rating", { ascending: false });
-        break;
-      case "price-low":
-        query = query.order("price", { ascending: true });
-        break;
-      case "popular":
-        query = query.order("student_count", { ascending: false });
-        break;
-      default:
-        query = query.order("created_at", { ascending: false });
-    }
+    const orderBy =
+      sort === "rating"
+        ? "c.rating DESC"
+        : sort === "price-low"
+          ? "c.price ASC"
+          : sort === "popular"
+            ? "c.student_count DESC"
+            : "c.created_at DESC";
 
-    query = query.range(offset, offset + limit - 1);
+    values.push(limit, offset);
+    const limitIdx = values.length - 1;
+    const offsetIdx = values.length;
 
-    const { data: courses, error } = await query;
+    const rows = await queryMany(
+      `SELECT c.*,
+              json_build_object('id', sub.id, 'name', sub.name, 'name_en', sub.name_en, 'icon', sub.icon, 'color', sub.color) AS subject,
+              json_build_object('id', gr.id, 'name', gr.name, 'name_en', gr.name_en, 'level', gr.level) AS grade,
+              CASE WHEN t.id IS NULL THEN NULL ELSE json_build_object(
+                'id', t.id, 'title', t.title, 'bio', t.bio, 'specialization', t.specialization,
+                'rating', t.rating, 'total_students', t.total_students,
+                'name', u.name, 'avatarUrl', u.avatar_url
+              ) END AS teacher
+       FROM courses c
+       LEFT JOIN subjects sub ON sub.id = c.subject_id
+       LEFT JOIN grades gr ON gr.id = c.grade_id
+       LEFT JOIN teachers t ON t.id = c.teacher_id
+       LEFT JOIN users u ON u.id = t.user_id
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY ${orderBy}
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      values,
+    );
 
-    if (error) {
-      console.error("List courses error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    // Fetch teacher user info (name, avatar) for each course
-    const teacherUserIds = (courses ?? [])
-      .map((c) => c.teachers?.user_id)
-      .filter(Boolean);
-    let teacherUsers: Record<string, { name: string; avatar_url: string | null }> = {};
-    if (teacherUserIds.length > 0) {
-      const { data: users } = await admin
-        .from("users")
-        .select("id, name, avatar_url")
-        .in("id", teacherUserIds);
-      teacherUsers = Object.fromEntries(
-        (users ?? []).map((u) => [u.id, u]),
-      );
-    }
-
-    const enriched = (courses ?? []).map((c) => ({
-      ...c,
-      teacher: c.teachers
-        ? {
-            ...c.teachers,
-            name: teacherUsers[c.teachers.user_id]?.name ?? "مدرس",
-            avatarUrl: teacherUsers[c.teachers.user_id]?.avatar_url ?? null,
-          }
-        : null,
-      subject: c.subjects,
-      grade: c.grades,
-    }));
-
-    return NextResponse.json({ courses: enriched });
+    return NextResponse.json({ courses: rows });
   } catch (err) {
     console.error("List courses error:", err);
     return NextResponse.json({ error: "حدث خطأ" }, { status: 500 });

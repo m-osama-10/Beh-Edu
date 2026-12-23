@@ -29,7 +29,8 @@ import {
 import type { VideoQuality } from "@/types";
 
 interface ProtectedVideoPlayerProps {
-  src: string; // HLS .m3u8 URL
+  src: string; // HLS .m3u8 URL or MP4 URL
+  sourceType?: "hls" | "mp4"; // auto-detected from URL when omitted
   title?: string;
   studentName: string;
   studentEmail: string;
@@ -58,6 +59,7 @@ const LEVEL_MAP: Record<VideoQuality, number> = {
 
 export function ProtectedVideoPlayer({
   src,
+  sourceType,
   title,
   studentName,
   studentEmail,
@@ -87,6 +89,12 @@ export function ProtectedVideoPlayer({
   const [completedTriggered, setCompletedTriggered] = useState(false);
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Whether this source is HLS or a plain progressive file (MP4/WebM)
+  const isHls =
+    sourceType === "hls" ||
+    (sourceType === undefined &&
+      (src.includes(".m3u8") || src.includes("application/vnd.apple.mpegurl")));
+
   // Watermark text - mix of name + email, scrambled positions
   const watermarkText = `${studentName} | ${studentEmail}`;
 
@@ -113,7 +121,7 @@ export function ProtectedVideoPlayer({
       hlsRef.current = null;
     }
 
-    if (Hls.isSupported()) {
+    if (isHls && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
@@ -149,15 +157,26 @@ export function ProtectedVideoPlayer({
           }
         }
       });
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      // Native HLS (Safari)
+    } else {
+      // Progressive file (MP4/WebM) or native HLS (Safari) — let the
+      // browser handle it directly. Range requests allow instant seeking.
       video.src = src;
-      video.addEventListener("loadedmetadata", () => {
+      const onMeta = () => {
         setIsLoading(false);
         if (initialPosition > 0) {
           video.currentTime = initialPosition;
         }
-      });
+      };
+      video.addEventListener("loadedmetadata", onMeta);
+      return () => {
+        video.removeEventListener("loadedmetadata", onMeta);
+        video.removeAttribute("src");
+        video.load();
+        if (hlsRef.current) {
+          hlsRef.current.destroy();
+          hlsRef.current = null;
+        }
+      };
     }
 
     return () => {
@@ -166,9 +185,10 @@ export function ProtectedVideoPlayer({
         hlsRef.current = null;
       }
     };
-  }, [src]);
+  }, [src, isHls]);
 
   const handleQualityChange = (q: VideoQuality) => {
+    if (!isHls) return; // progressive files have a single quality
     setQuality(q);
     if (hlsRef.current) {
       applyQualityLevel(hlsRef.current, q);
@@ -480,40 +500,47 @@ export function ProtectedVideoPlayer({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {/* Quality selector */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-1 rounded px-1.5 py-1 text-xs text-white hover:bg-white/10" aria-label="الجودة">
-                  <Settings className="h-4 w-4" />
-                  <span className="hidden sm:inline">{qualityLabel[quality]}</span>
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuLabel>جودة الفيديو</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {(["AUTO", "720P", "480P", "LOW_DATA"] as VideoQuality[]).map((q) => (
-                  <DropdownMenuItem
-                    key={q}
-                    onClick={() => handleQualityChange(q)}
-                    className={q === quality ? "bg-accent/10" : ""}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span>{qualityLabel[q]}</span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {q === "AUTO" && "تلقائي"}
-                        {q === "720P" && "~7 MB/د"}
-                        {q === "480P" && "~3.5 MB/د"}
-                        {q === "LOW_DATA" && "~2 MB/د"}
-                      </span>
-                    </div>
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <div className="px-2 py-1 text-[10px] text-muted-foreground">
-                  💡 وضع توفير الباقة يجبر الجودة على 480p لتقليل استهلاك الإنترنت
-                </div>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {/* Quality selector (HLS only — progressive MP4 has a single quality) */}
+            {!isHls ? (
+              <div className="flex items-center gap-1 rounded px-1.5 py-1 text-xs text-white/80">
+                <Settings className="h-4 w-4" />
+                <span className="hidden sm:inline">أصلية</span>
+              </div>
+            ) : (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button className="flex items-center gap-1 rounded px-1.5 py-1 text-xs text-white hover:bg-white/10" aria-label="الجودة">
+                    <Settings className="h-4 w-4" />
+                    <span className="hidden sm:inline">{qualityLabel[quality]}</span>
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuLabel>جودة الفيديو</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {(["AUTO", "720P", "480P", "LOW_DATA"] as VideoQuality[]).map((q) => (
+                    <DropdownMenuItem
+                      key={q}
+                      onClick={() => handleQualityChange(q)}
+                      className={q === quality ? "bg-accent/10" : ""}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{qualityLabel[q]}</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {q === "AUTO" && "تلقائي"}
+                          {q === "720P" && "~7 MB/د"}
+                          {q === "480P" && "~3.5 MB/د"}
+                          {q === "LOW_DATA" && "~2 MB/د"}
+                        </span>
+                      </div>
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                  <div className="px-2 py-1 text-[10px] text-muted-foreground">
+                    وضع توفير الباقة يجبر الجودة على 480p لتقليل استهلاك الإنترنت
+                  </div>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
 
             <button onClick={toggleFullscreen} className="text-white hover:text-primary transition" aria-label="ملء الشاشة">
               {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}

@@ -35,7 +35,10 @@ import {
   Star,
   X,
 } from "lucide-react";
-import { SUBJECTS, GRADES, TEACHERS, COURSES, searchCourses, formatPrice } from "@/data/mock-data";
+import { TEACHERS, formatPrice } from "@/data/mock-data";
+import { listPublicCourses } from "@/lib/teacher-api";
+import { adaptDbCourse } from "@/lib/course-adapter";
+import type { Course, Subject, Grade } from "@/types";
 
 type SortOption = "newest" | "rating" | "price-low" | "popular";
 
@@ -60,10 +63,34 @@ export function CoursesPage() {
   const [sortBy, setSortBy] = useState<SortOption>("newest");
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [allCourses, setAllCourses] = useState<Course[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [grades, setGrades] = useState<Grade[]>([]);
 
+  // Load real catalog + published courses from the API
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 400);
-    return () => clearTimeout(t);
+    let cancelled = false;
+    (async () => {
+      try {
+        const [catalogRes, coursesRes] = await Promise.all([
+          fetch("/api/catalog").then((r) => r.json()).catch(() => null),
+          listPublicCourses({ limit: "100" }),
+        ]);
+        if (cancelled) return;
+        if (catalogRes?.subjects) {
+          setSubjects(catalogRes.subjects as Subject[]);
+          setGrades(catalogRes.grades as Grade[]);
+        }
+        if (coursesRes.data?.courses) {
+          setAllCourses((coursesRes.data.courses as unknown[]).map((c) => adaptDbCourse(c as Record<string, unknown>)));
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Sync from URL params
@@ -73,18 +100,43 @@ export function CoursesPage() {
   }, [route.params]);
 
   const filteredCourses = useMemo(() => {
-    let results = searchCourses(searchQuery, {
-      subjectId: selectedSubjects.length === 1 ? selectedSubjects[0] : undefined,
-      gradeId: selectedGrade || undefined,
-      level: selectedLevel || undefined,
-      minPrice: priceRange[0],
-      maxPrice: priceRange[1],
-      minRating,
+    let results = allCourses;
+
+    // Search query
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      results = results.filter(
+        (c) =>
+          c.title.toLowerCase().includes(q) ||
+          c.description.toLowerCase().includes(q) ||
+          c.subject.name.toLowerCase().includes(q),
+      );
+    }
+
+    // Subject filter (multi-select)
+    if (selectedSubjects.length > 0) {
+      results = results.filter((c) => selectedSubjects.includes(c.subjectId));
+    }
+
+    // Grade filter
+    if (selectedGrade) {
+      results = results.filter((c) => c.gradeId === selectedGrade);
+    }
+
+    // Level filter
+    if (selectedLevel) {
+      results = results.filter((c) => c.level === selectedLevel);
+    }
+
+    // Price range
+    results = results.filter((c) => {
+      const price = c.discountPrice ?? c.price;
+      return price >= priceRange[0] && price <= priceRange[1];
     });
 
-    // Multi-subject filter
-    if (selectedSubjects.length > 1) {
-      results = results.filter((c) => selectedSubjects.includes(c.subjectId));
+    // Rating
+    if (minRating > 0) {
+      results = results.filter((c) => c.rating >= minRating);
     }
 
     // Sort
@@ -152,7 +204,7 @@ export function CoursesPage() {
       <div>
         <h3 className="mb-3 text-sm font-bold text-foreground">المادة</h3>
         <div className="space-y-2">
-          {SUBJECTS.map((subject) => (
+          {subjects.map((subject) => (
             <div key={subject.id} className="flex items-center space-x-2 space-x-reverse">
               <Checkbox
                 id={`subject-${subject.id}`}
@@ -165,7 +217,7 @@ export function CoursesPage() {
               >
                 <span>{subject.name}</span>
                 <Badge variant="secondary" className="text-[10px]">
-                  {COURSES.filter((c) => c.subjectId === subject.id).length}
+                  {allCourses.filter((c) => c.subjectId === subject.id).length}
                 </Badge>
               </Label>
             </div>
@@ -181,7 +233,7 @@ export function CoursesPage() {
             <RadioGroupItem value="" id="grade-all" />
             <Label htmlFor="grade-all" className="cursor-pointer text-sm">الكل</Label>
           </div>
-          {GRADES.map((grade) => (
+          {grades.map((grade) => (
             <div key={grade.id} className="flex items-center space-x-2 space-x-reverse">
               <RadioGroupItem value={grade.id} id={`grade-${grade.id}`} />
               <Label htmlFor={`grade-${grade.id}`} className="cursor-pointer text-sm">
@@ -271,7 +323,7 @@ export function CoursesPage() {
           استكشف الكورسات
         </h1>
         <p className="text-sm text-muted-foreground">
-          ابحث عن الكورس المناسب لك من بين {COURSES.length}+ كورس متنوع
+          ابحث عن الكورس المناسب لك من بين {allCourses.length}+ كورس متنوع
         </p>
       </div>
 

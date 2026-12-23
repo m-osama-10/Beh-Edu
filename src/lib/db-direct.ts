@@ -10,7 +10,7 @@
  * All routes that use this must verify authentication via session cookie
  * BEFORE calling these functions.
  */
-import { Client } from "pg";
+import { Pool } from "pg";
 import type { QueryResult, QueryResultRow } from "pg";
 import { lookup as dnsLookup } from "dns/promises";
 
@@ -43,46 +43,40 @@ async function resolveHost(): Promise<string> {
   }
 }
 
-// Connection pool — single shared client
-let _client: Client | null = null;
-let _connecting: Promise<Client> | null = null;
+// Connection pool — supports concurrent queries safely
+let _pool: Pool | null = null;
 
-async function getClient(): Promise<Client> {
-  if (_client) {
-    // Verify connection is still alive
-    try {
-      await _client.query("SELECT 1");
-      return _client;
-    } catch {
-      _client = null;
-    }
-  }
+async function getClient(): Promise<Pool> {
+  if (_pool) return _pool;
 
-  // Avoid duplicate connection attempts
-  if (_connecting) return _connecting;
+  // Resolve host to IPv4 to avoid IPv6 connection issues
+  const host = await resolveHost();
 
-  _connecting = (async () => {
-    // Resolve host to IPv4 to avoid IPv6 connection issues
-    const host = await resolveHost();
+  // Local databases (embedded postgres) don't support SSL;
+  // remote hosts (Supabase etc.) require it.
+  const isLocal =
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host.startsWith("192.168.") ||
+    host.startsWith("10.");
 
-    const client = new Client({
-      host,
-      port: DB_PORT,
-      user: DB_USER,
-      password: DB_PASSWORD,
-      database: DB_NAME,
-      ssl: { rejectUnauthorized: false },
-      connectionTimeoutMillis: 30000,
-      query_timeout: 30000,
-    });
+  _pool = new Pool({
+    host,
+    port: DB_PORT,
+    user: DB_USER,
+    password: DB_PASSWORD,
+    database: DB_NAME,
+    ssl: isLocal ? false : { rejectUnauthorized: false },
+    connectionTimeoutMillis: 30000,
+    query_timeout: 30000,
+    max: 10,
+    idleTimeoutMillis: 30000,
+  });
 
-    await client.connect();
-    _client = client;
-    _connecting = null;
-    return client;
-  })();
-
-  return _connecting;
+  // Fail fast if the database is unreachable
+  await _pool.query("SELECT 1");
+  return _pool;
 }
 
 /**

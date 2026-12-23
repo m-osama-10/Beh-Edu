@@ -77,6 +77,8 @@ export async function listPublicCourses(params?: {
   level?: string;
   q?: string;
   sort?: string;
+  limit?: string;
+  offset?: string;
 }) {
   const qs = new URLSearchParams();
   if (params?.subjectId) qs.set("subjectId", params.subjectId);
@@ -84,6 +86,8 @@ export async function listPublicCourses(params?: {
   if (params?.level) qs.set("level", params.level);
   if (params?.q) qs.set("q", params.q);
   if (params?.sort) qs.set("sort", params.sort);
+  if (params?.limit) qs.set("limit", params.limit);
+  if (params?.offset) qs.set("offset", params.offset);
   return apiCall<{ courses: any[] }>(`/api/courses/list?${qs.toString()}`);
 }
 
@@ -227,6 +231,55 @@ export async function createQuiz(lessonId: string, input: QuizInput) {
     "POST",
     input,
   );
+}
+
+// ============ STUDENT FLOW ============
+
+/** Check whether the current user is enrolled in a course. */
+export async function checkEnrollment(courseId: string) {
+  return apiCall<{ enrolled: boolean }>(`/api/courses/${courseId}/enroll`);
+}
+
+/** Enroll the current student in a course. */
+export async function enrollInCourse(courseId: string) {
+  return apiCall<{ success: boolean; alreadyEnrolled?: boolean }>(
+    `/api/courses/${courseId}/enroll`,
+    "POST",
+  );
+}
+
+/** Courses the logged-in student is enrolled in (with sections/lessons). */
+export async function listStudentCourses() {
+  return apiCall<{ courses: any[] }>("/api/student/courses");
+}
+
+/** Get a playable stream URL for a lesson video (HLS or MP4). */
+export async function getLessonStream(lessonId: string) {
+  return apiCall<{ url: string; type: "hls" | "mp4"; expiresIn: number }>(
+    `/api/video/stream/${lessonId}`,
+  );
+}
+
+/** Get a temporary download URL for a lesson attachment. */
+export async function getAttachmentDownloadUrl(attachmentId: string) {
+  return apiCall<{ url: string; downloadUrl: string; expiresIn: number }>(
+    `/api/attachments/${attachmentId}/download`,
+  );
+}
+
+/** Submit quiz answers for server-side grading. */
+export async function submitQuizAnswers(
+  quizId: string,
+  answers: Record<string, string>,
+) {
+  return apiCall<{
+    score: number;
+    total: number;
+    percentage: number;
+    passed: boolean;
+    passingScore: number;
+    results: Array<{ questionId: string; correct: boolean; correctAnswerId: string | null }>;
+  }>(`/api/quizzes/${quizId}/submit`, "POST", { answers });
 }
 
 // ============ UPLOAD HELPERS ============

@@ -101,3 +101,8 @@ worklog.md
 # Caddy config (internal)
 Caddyfile
 /upload/
+
+# local storage & test artifacts
+.data/
+tool-results/
+server.log

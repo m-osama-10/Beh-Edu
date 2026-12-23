@@ -7,7 +7,10 @@ import { useSettingsStore, useFavoritesStore, useEnrolledStore, useWatchProgress
 import { useNotifications } from "@/store/notifications-store";
 import { CourseCard } from "@/components/shared/course-card";
 import { EmptyState } from "@/components/shared/empty-state";
-import { CERTIFICATES, COURSES, formatPrice, formatRelativeTime, formatDuration } from "@/data/mock-data";
+import { CERTIFICATES, formatPrice, formatRelativeTime, formatDuration } from "@/data/mock-data";
+import { listStudentCourses, listPublicCourses } from "@/lib/teacher-api";
+import { adaptDbCourse } from "@/lib/course-adapter";
+import type { Course } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -58,6 +61,9 @@ export function StudentDashboard() {
   const { notifications, markAsRead, markAllAsRead } = useNotifications();
 
   const [activeTab, setActiveTab] = useState("overview");
+  const [myCourses, setMyCourses] = useState<Course[]>([]);
+  const [publicCourses, setPublicCourses] = useState<Course[]>([]);
+  const [loadingData, setLoadingData] = useState(true);
 
   // Wait for auth hydration
   useEffect(() => {
@@ -71,6 +77,31 @@ export function StudentDashboard() {
       return;
     }
   }, [isHydrated, user, navigate]);
+
+  // Load real courses from the API (enrolled + recommendations)
+  useEffect(() => {
+    if (!isHydrated || !user) return;
+    let cancelled = false;
+    setLoadingData(true);
+    (async () => {
+      try {
+        const [studentRes, publicRes] = await Promise.all([
+          user.role === "STUDENT" ? listStudentCourses() : Promise.resolve({ data: { courses: [] } } as never),
+          listPublicCourses({ limit: "8" }),
+        ]);
+        if (cancelled) return;
+        const enrolledRaw = (studentRes as { data?: { courses?: unknown[] } })?.data?.courses ?? [];
+        setMyCourses(enrolledRaw.map((c) => adaptDbCourse(c as Record<string, unknown>)));
+        const publicRaw = publicRes?.data?.courses ?? [];
+        setPublicCourses(publicRaw.map((c) => adaptDbCourse(c as Record<string, unknown>)));
+      } finally {
+        if (!cancelled) setLoadingData(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, user]);
 
   if (!isHydrated) {
     return (
@@ -87,9 +118,9 @@ export function StudentDashboard() {
     return null;
   }
 
-  const enrolledCourses = COURSES.filter((c) => enrolled.has(c.id));
-  const favoriteCourses = COURSES.filter((c) => favorites.has(c.id));
-  const userCertificates = CERTIFICATES.filter((c) => c.userId === "u-student-1");
+  const enrolledCourses = myCourses;
+  const favoriteCourses = publicCourses.filter((c) => favorites.has(c.id));
+  const userCertificates = CERTIFICATES.filter((c) => c.userId === user?.id || c.userId === "u-student-1");
 
   const totalWatchTime = Object.values(progress).reduce((sum, p) => sum + p.watchedSeconds ?? 0, 0);
   const completedLessons = Object.values(progress).filter((p) => p.completed).length;
@@ -106,7 +137,9 @@ export function StudentDashboard() {
     .filter((item) => item.progress < 100)
     .slice(0, 4);
 
-  const recommendedCourses = COURSES.filter((c) => !enrolled.has(c.id)).slice(0, 4);
+  const recommendedCourses = publicCourses
+    .filter((c) => !myCourses.some((mc) => mc.id === c.id))
+    .slice(0, 4);
 
   return (
     <div className="container mx-auto px-4 py-6 md:py-8">
