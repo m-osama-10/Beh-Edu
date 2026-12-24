@@ -38,18 +38,18 @@ export function CourseCard({ course, variant = "default", className }: CourseCar
     toast.success(isFavorite ? "تمت الإزالة من المفضلة" : "تمت الإضافة إلى المفضلة");
   };
 
-  const handleAddToCart = (e: React.MouseEvent) => {
+  const handleAddToCart = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isEnrolled) {
       navigate("watch", { courseId: course.id, lessonId: course.sections[0]?.lessons[0]?.id ?? "" });
       return;
     }
     if (isInCart) {
-      navigate("courses");
+      navigate("cart");
       return;
     }
-    addToCart(course.id);
-    toast.success("تمت الإضافة إلى السلة");
+    // إضافة فعلية للسلة في قاعدة البيانات (تحقق: منشور، غير مسجل، غير مكرر)
+    await addToCart(course.id);
   };
 
   if (variant === "horizontal") {

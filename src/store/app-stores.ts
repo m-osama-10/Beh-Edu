@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { toast } from "sonner";
 import type { VideoQuality } from "@/types";
 
 /**
@@ -84,23 +85,78 @@ export const useFavoritesStore = create<FavoritesStore>((set, get) => ({
 }));
 
 /**
- * سلة المشتريات — حالة محلية (السلة قيد الربط ببوابات الدفع)
+ * سلة المشتريات — متزامنة فعلياً مع /api/cart (قاعدة البيانات).
+ * تبدأ فارغة وتُحمّل عند تسجيل دخول الطالب.
  */
 interface CartStore {
   cart: string[];
-  addToCart: (courseId: string) => void;
-  removeFromCart: (courseId: string) => void;
+  loaded: boolean;
+  load: () => Promise<void>;
+  addToCart: (courseId: string) => Promise<boolean>;
+  removeFromCart: (courseId: string) => Promise<void>;
   clearCart: () => void;
   isInCart: (courseId: string) => boolean;
+  reset: () => void;
 }
 
 export const useCartStore = create<CartStore>((set, get) => ({
   cart: [],
-  addToCart: (courseId) =>
-    set((s) => (s.cart.includes(courseId) ? s : { cart: [...s.cart, courseId] })),
-  removeFromCart: (courseId) => set((s) => ({ cart: s.cart.filter((c) => c !== courseId) })),
+  loaded: false,
+
+  load: async () => {
+    try {
+      const res = await fetch("/api/cart", { credentials: "include" });
+      if (!res.ok) {
+        set({ cart: [], loaded: true });
+        return;
+      }
+      const data = await res.json();
+      set({ cart: (data.items ?? []).map((i: { courseId: string }) => i.courseId), loaded: true });
+    } catch {
+      set({ cart: [], loaded: true });
+    }
+  },
+
+  addToCart: async (courseId) => {
+    try {
+      const res = await fetch("/api/cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ courseId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل إضافة الكورس للسلة");
+        return false;
+      }
+      if (!get().cart.includes(courseId)) {
+        set((s) => ({ cart: [...s.cart, courseId] }));
+      }
+      toast.success(data.alreadyInCart ? "الكورس موجود في السلة بالفعل" : "تمت الإضافة إلى السلة");
+      return true;
+    } catch {
+      toast.error("تعذر الاتصال بالسلة");
+      return false;
+    }
+  },
+
+  removeFromCart: async (courseId) => {
+    // تحديث متفائل
+    set((s) => ({ cart: s.cart.filter((c) => c !== courseId) }));
+    try {
+      await fetch(`/api/cart?courseId=${encodeURIComponent(courseId)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+    } catch {
+      get().load();
+    }
+  },
+
   clearCart: () => set({ cart: [] }),
   isInCart: (courseId) => get().cart.includes(courseId),
+  reset: () => set({ cart: [], loaded: false }),
 }));
 
 /**

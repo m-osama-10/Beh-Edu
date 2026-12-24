@@ -71,6 +71,9 @@ export function StudentDashboard() {
   const [publicCourses, setPublicCourses] = useState<Course[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [favoriteCourses, setFavoriteCourses] = useState<Course[]>([]);
+  const [pendingPayments, setPendingPayments] = useState<
+    Array<{ id: string; amount: number; reference: string; courseTitle: string | null }>
+  >([]);
   const [userCertificates, setUserCertificates] = useState<
     Array<{ id: string; courseTitle: string; teacherName: string; issuedAt: string; finalScore: number; certificateNumber: string }>
   >([]);
@@ -102,11 +105,12 @@ export function StudentDashboard() {
     setLoadingData(true);
     (async () => {
       try {
-        const [studentRes, publicRes, favRes, certRes] = await Promise.allSettled([
+        const [studentRes, publicRes, favRes, certRes, payRes] = await Promise.allSettled([
           user.role === "STUDENT" ? listStudentCourses() : Promise.resolve({ data: { courses: [] } } as never),
           listPublicCourses({ limit: "8" }),
           fetch("/api/favorites", { credentials: "include" }).then((r) => r.json()),
           fetch("/api/certificates", { credentials: "include" }).then((r) => r.json()),
+          fetch("/api/payments", { credentials: "include" }).then((r) => r.json()),
         ]);
         if (cancelled) return;
         const enrolledRaw =
@@ -121,6 +125,13 @@ export function StudentDashboard() {
         }
         if (certRes.status === "fulfilled" && certRes.value?.certificates) {
           setUserCertificates(certRes.value.certificates);
+        }
+        if (payRes.status === "fulfilled" && payRes.value?.payments) {
+          setPendingPayments(
+            (payRes.value.payments as Array<{ id: string; amount: number; reference: string; status: string; courseTitle: string | null }>)
+              .filter((p) => p.status === "PENDING")
+              .map((p) => ({ id: p.id, amount: p.amount, reference: p.reference, courseTitle: p.courseTitle })),
+          );
         }
       } finally {
         if (!cancelled) setLoadingData(false);
@@ -286,6 +297,42 @@ export function StudentDashboard() {
           {/* Overview */}
           {activeTab === "overview" && (
             <div className="space-y-6">
+              {/* طلبات الشراء قيد المراجعة — حالة فعلية من قاعدة البيانات */}
+              {pendingPayments.length > 0 && (
+                <Card>
+                  <CardHeader className="flex-row items-center justify-between">
+                    <CardTitle className="flex items-center gap-2 text-base">
+                      <Clock className="h-4 w-4 text-amber-500" />
+                      طلبات شراء قيد المراجعة ({pendingPayments.length})
+                    </CardTitle>
+                    <Button variant="ghost" size="sm" onClick={() => navigate("cart")}>
+                      عرض السلة
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <div className="divide-y">
+                      {pendingPayments.map((p) => (
+                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-bold">{p.courseTitle ?? "—"}</div>
+                            <div className="text-[11px] text-muted-foreground">
+                              رقم العملية: <span dir="ltr">{p.reference}</span> • تُفعّل بعد تأكيد الإدارة
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Badge className="bg-amber-100 text-[10px] text-amber-700 dark:bg-amber-950 dark:text-amber-400">
+                              <Clock className="ms-1 h-3 w-3" />
+                              قيد المراجعة
+                            </Badge>
+                            <span className="font-extrabold text-primary">{formatPrice(p.amount)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               {/* Stats */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Card>

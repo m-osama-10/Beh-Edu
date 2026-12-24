@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouterStore } from "@/store/router-store";
 import { useAuthStore } from "@/store/auth-store";
-import { useFavoritesStore } from "@/store/app-stores";
+import { useFavoritesStore, useCartStore } from "@/store/app-stores";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -37,6 +37,7 @@ import {
   LogOut,
   LayoutDashboard,
   Heart,
+  ShoppingCart,
   ShoppingBag,
   Settings,
   Home,
@@ -59,6 +60,7 @@ export function Header() {
   const route = useRouterStore((s) => s.route);
   const { user, logout } = useAuthStore();
   const favoritesCount = useFavoritesStore((s) => s.favorites.size);
+  const cartCount = useCartStore((s) => s.cart.length);
   const { theme, setTheme } = useTheme();
   const [searchQuery, setSearchQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -190,6 +192,24 @@ export function Header() {
             <Moon className="absolute h-4 w-4 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
             <span className="sr-only">تبديل الوضع</span>
           </Button>
+
+          {/* Cart — الطلاب فقط */}
+          {user?.role === "STUDENT" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="relative h-9 w-9"
+              onClick={() => navigate("cart")}
+              aria-label="السلة"
+            >
+              <ShoppingCart className="h-4 w-4" />
+              {cartCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold text-accent-foreground">
+                  {cartCount}
+                </span>
+              )}
+            </Button>
+          )}
 
           {/* Favorites */}
           {user && (

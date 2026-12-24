@@ -17,6 +17,7 @@ import { LoginPage } from "@/components/pages/login-page";
 import { RegisterPage } from "@/components/pages/register-page";
 import { ForgotPasswordPage } from "@/components/pages/forgot-password-page";
 import { FavoritesPage } from "@/components/pages/favorites-page";
+import { CartPage } from "@/components/pages/cart-page";
 import { NotificationsPage } from "@/components/pages/notifications-page";
 import { CertificatesPage } from "@/components/pages/certificates-page";
 import { AboutPage } from "@/components/pages/about-page";
@@ -82,6 +83,8 @@ export default function Home() {
         return <ForgotPasswordPage />;
       case "favorites":
         return <FavoritesPage />;
+      case "cart":
+        return <CartPage />;
       case "notifications":
         return <NotificationsPage />;
       case "certificates":

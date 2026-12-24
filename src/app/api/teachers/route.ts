@@ -13,6 +13,16 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const limit = Math.min(parseInt(searchParams.get("limit") ?? "12", 10) || 12, 50);
+    const q = searchParams.get("q");
+    const params: unknown[] = [];
+    let where = `t.approved = TRUE AND u.status = 'ACTIVE'`;
+    if (q && q.trim()) {
+      params.push(`%${q.trim()}%`);
+      const p = `$${params.length}`;
+      where += ` AND (u.name ILIKE ${p} OR t.specialization ILIKE ${p} OR t.bio ILIKE ${p})`;
+    }
+    params.push(limit);
+    const limitIdx = params.length;
 
     const rows = await queryMany(
       `SELECT t.id, t.title, t.bio, t.specialization, t.years_experience, t.education,
@@ -22,10 +32,10 @@ export async function GET(request: NextRequest) {
               u.name, u.avatar_url
        FROM teachers t
        JOIN users u ON u.id = t.user_id
-       WHERE t.approved = TRUE AND u.status = 'ACTIVE'
+       WHERE ${where}
        ORDER BY total_students DESC, u.name ASC
-       LIMIT $1`,
-      [limit],
+       LIMIT $${limitIdx}`,
+      params,
     );
 
     const teachers = rows.map((t) => ({

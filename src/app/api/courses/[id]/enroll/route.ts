@@ -2,7 +2,9 @@
  * POST /api/courses/[id]/enroll
  *
  * Enroll the current student in a course.
- * MVP: free / demo enrollment — creates the enrollment row directly.
+ * التسجيل المباشر متاح للكورسات المجانية فقط (السعر الفعلي = 0 ج.م).
+ * الكورسات المدفوعة تمر عبر السلة (/api/cart) ثم إتمام الشراء (/api/checkout)
+ * وتأكيد الأدمن — تحقق كامل من الصلاحية والدفع.
  * When payments are integrated, this route will gate on a completed payment.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -52,12 +54,29 @@ export async function POST(
       return NextResponse.json({ error: "ملف الطالب غير موجود" }, { status: 404 });
     }
 
-    const course = await queryOne<{ id: string; is_published: boolean; price: number }>(
-      "SELECT id, is_published, price FROM courses WHERE id = $1",
+    const course = await queryOne<{ id: string; is_published: boolean; price: number; discount_price: number | null }>(
+      "SELECT id, is_published, price, discount_price FROM courses WHERE id = $1",
       [courseId],
     );
-    if (!course) {
-      return NextResponse.json({ error: "الكورس غير موجود" }, { status: 404 });
+    if (!course || !course.is_published) {
+      return NextResponse.json({ error: "الكورس غير متاح" }, { status: 404 });
+    }
+
+    const finalPrice =
+      course.discount_price !== null && Number(course.discount_price) < Number(course.price)
+        ? Number(course.discount_price)
+        : Number(course.price);
+
+    // التحقق الفعلي من السعر: الكورسات المدفوعة تمر عبر السلة والدفع فقط
+    if (finalPrice > 0) {
+      return NextResponse.json(
+        {
+          error: "هذا الكورس مدفوع — أضفه إلى السلة وأتمم الشراء",
+          requiresPayment: true,
+          price: finalPrice,
+        },
+        { status: 402 },
+      );
     }
 
     const existing = await queryOne(

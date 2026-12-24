@@ -8,12 +8,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Mail, Lock, Eye, EyeOff, ArrowLeft, User, Shield, GraduationCap } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 
 export function LoginPage() {
   const navigate = useRouterStore((s) => s.navigate);
-  const { login, loginAs } = useAuthStore();
+  const { login } = useAuthStore();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -32,15 +32,6 @@ export function LoginPage() {
     } else {
       toast.error(result.error ?? "فشل تسجيل الدخول");
     }
-  };
-
-  const handleDemoLogin = async (role: "ADMIN" | "TEACHER" | "STUDENT") => {
-    setIsLoading(true);
-    await loginAs(role);
-    setIsLoading(false);
-    toast.success("تم تسجيل الدخول بنجاح");
-    const target = role === "ADMIN" ? "admin-dashboard" : role === "TEACHER" ? "teacher-dashboard" : "student-dashboard";
-    navigate(target);
   };
 
   return (
@@ -121,42 +112,6 @@ export function LoginPage() {
               {!isLoading && <ArrowLeft className="ms-2 h-4 w-4" />}
             </Button>
           </form>
-
-          {/* Demo accounts */}
-          <div className="mt-6 rounded-lg border border-dashed bg-muted/30 p-3">
-            <p className="mb-2 text-center text-xs font-bold text-muted-foreground">
-              حسابات تجريبية للتجربة السريعة
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => handleDemoLogin("STUDENT")}
-                className="flex flex-col items-center gap-1 py-3"
-              >
-                <User className="h-4 w-4" />
-                <span className="text-[10px]">طالب</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => handleDemoLogin("TEACHER")}
-                className="flex flex-col items-center gap-1 py-3"
-              >
-                <GraduationCap className="h-4 w-4" />
-                <span className="text-[10px]">مدرس</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => handleDemoLogin("ADMIN")}
-                className="flex flex-col items-center gap-1 py-3"
-              >
-                <Shield className="h-4 w-4" />
-                <span className="text-[10px]">مدير</span>
-              </Button>
-            </div>
-          </div>
         </CardContent>
 
         <CardFooter className="justify-center">

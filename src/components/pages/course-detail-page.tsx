@@ -170,9 +170,10 @@ export function CourseDetailPage() {
     if (firstLesson) navigate("watch", { courseId: course.id, lessonId: firstLesson.id });
   };
 
-  const handleAddToCart = () => {
-    addToCart(course.id);
-    toast.success("تمت الإضافة إلى السلة");
+  const handleAddToCart = async () => {
+    // إضافة فعلية للسلة (قاعدة البيانات) ثم فتح السلة لإتمام الشراء
+    const ok = await addToCart(course.id);
+    if (ok) navigate("cart");
   };
 
   const handleFavorite = () => {
@@ -637,7 +638,7 @@ export function CourseDetailPage() {
                 <Button
                   size="lg"
                   className="w-full bg-brand-gradient"
-                  onClick={handleEnroll}
+                  onClick={currentPrice === 0 ? handleEnroll : handleAddToCart}
                   disabled={enrolling}
                 >
                   {isEnrolled ? (
@@ -645,19 +646,27 @@ export function CourseDetailPage() {
                       <PlayCircle className="ms-2 h-5 w-5" />
                       متابعة المشاهدة
                     </>
+                  ) : currentPrice === 0 ? (
+                    <>
+                      {enrolling && <Loader2 className="ms-2 h-5 w-5 animate-spin" />}
+                      <CheckCircle2 className="ms-2 h-5 w-5" />
+                      اشترك مجاناً
+                    </>
                   ) : (
                     <>
                       {enrolling && <Loader2 className="ms-2 h-5 w-5 animate-spin" />}
                       <ShoppingCart className="ms-2 h-5 w-5" />
-                      اشترك الآن
+                      أضف إلى السلة
                     </>
                   )}
                 </Button>
-                {!isEnrolled && (
-                  <Button size="lg" variant="outline" className="w-full" onClick={handleAddToCart}>
-                    <ShoppingCart className="ms-2 h-4 w-4" />
-                    أضف إلى السلة
-                  </Button>
+                {!isEnrolled && currentPrice === 0 && (
+                  <p className="text-center text-xs text-muted-foreground">هذا الكورس مجاني بالكامل — سيُفعّل فوراً</p>
+                )}
+                {!isEnrolled && currentPrice > 0 && (
+                  <p className="text-center text-xs text-muted-foreground">
+                    السعر النهائي: {formatPrice(currentPrice)} — ستدفع عبر المحفظة الإلكترونية من صفحة السلة
+                  </p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="outline" size="sm" onClick={handleFavorite}>

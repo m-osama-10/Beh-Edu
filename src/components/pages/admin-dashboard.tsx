@@ -107,6 +107,19 @@ interface AdminStats {
   }>;
 }
 
+interface AdminPaymentItem {
+  id: string;
+  amount: number;
+  method: string;
+  status: string;
+  reference: string;
+  note: string | null;
+  createdAt: string;
+  courseTitle: string | null;
+  studentName: string | null;
+  studentEmail: string | null;
+}
+
 const STATUS_LABELS: Record<string, { label: string; className: string }> = {
   ACTIVE: { label: "نشط", className: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400" },
   PENDING: { label: "قيد المراجعة", className: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400" },
@@ -155,7 +168,89 @@ export function AdminDashboard() {
       return;
     }
     load();
+    loadAdminPayments();
+    loadPaySettings();
   }, [isHydrated, user, navigate, load]);
+
+  // ---- المدفوعات الفعلية وإعدادات الدفع ----
+  const [adminPayments, setAdminPayments] = useState<{
+    items: AdminPaymentItem[];
+    summary: { pendingCount: number; completedTotal: number; completedCount: number };
+  }>({ items: [], summary: { pendingCount: 0, completedTotal: 0, completedCount: 0 } });
+  const [paymentActionId, setPaymentActionId] = useState<string | null>(null);
+  const [paySettings, setPaySettings] = useState({ vodafone: "", instapay: "", notes: "" });
+  const [savingPay, setSavingPay] = useState(false);
+
+  const loadAdminPayments = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/payments", { credentials: "include" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setAdminPayments({
+        items: data.payments ?? [],
+        summary: data.summary ?? { pendingCount: 0, completedTotal: 0, completedCount: 0 },
+      });
+    } catch {
+      // بدون بيانات وهمية — تظل فارغة عند فشل الاتصال
+    }
+  }, []);
+
+  const loadPaySettings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/settings", { credentials: "include" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setPaySettings({ vodafone: data.vodafone ?? "", instapay: data.instapay ?? "", notes: data.notes ?? "" });
+    } catch {
+      // تجاهل
+    }
+  }, []);
+
+  const savePaySettings = async () => {
+    setSavingPay(true);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(paySettings),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل حفظ الإعدادات");
+        return;
+      }
+      toast.success("تم حفظ إعدادات الدفع — ستظهر للطلاب في السلة");
+    } finally {
+      setSavingPay(false);
+    }
+  };
+
+  const handlePaymentAction = async (paymentId: string, action: "confirm" | "reject") => {
+    setPaymentActionId(paymentId);
+    try {
+      const res = await fetch("/api/admin/payments", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ paymentId, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل تنفيذ العملية");
+        return;
+      }
+      toast.success(
+        action === "confirm"
+          ? "تم تأكيد الدفع وتفعيل اشتراك الطالب فعلياً"
+          : "تم رفض العملية وإشعار الطالب"
+      );
+      loadAdminPayments();
+      load();
+    } finally {
+      setPaymentActionId(null);
+    }
+  };
 
   async function setUserStatus(userId: string, status: string, name: string) {
     const res = await fetch("/api/admin/users", {
@@ -510,29 +605,90 @@ export function AdminDashboard() {
           </Card>
         </TabsContent>
 
-        {/* ============ PAYMENTS ============ */}
+        {/* ============ PAYMENTS — إدارة فعلية للتأكيد والرفض ============ */}
         <TabsContent value="payments" className="space-y-4">
+          {/* ملخص + إعدادات الدفع */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">ملخص المدفوعات الفعلية</CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-3 gap-3 text-center">
+                <div className="rounded-lg bg-amber-50 p-3 dark:bg-amber-950/30">
+                  <div className="text-xl font-extrabold text-amber-600">{adminPayments.summary.pendingCount}</div>
+                  <div className="text-[10px] text-muted-foreground">قيد المراجعة</div>
+                </div>
+                <div className="rounded-lg bg-emerald-50 p-3 dark:bg-emerald-950/30">
+                  <div className="text-xl font-extrabold text-emerald-600">{formatPrice(adminPayments.summary.completedTotal)}</div>
+                  <div className="text-[10px] text-muted-foreground">إجمالي مكتمل</div>
+                </div>
+                <div className="rounded-lg bg-muted p-3">
+                  <div className="text-xl font-extrabold">{adminPayments.summary.completedCount}</div>
+                  <div className="text-[10px] text-muted-foreground">عملية مكتملة</div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">إعدادات الدفع (تظهر للطلاب عند الشراء)</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <Input
+                  value={paySettings.vodafone}
+                  onChange={(e) => setPaySettings({ ...paySettings, vodafone: e.target.value })}
+                  placeholder="رقم فودافون كاش — مثال: 01012345678"
+                  dir="ltr"
+                  className="text-left"
+                />
+                <Input
+                  value={paySettings.instapay}
+                  onChange={(e) => setPaySettings({ ...paySettings, instapay: e.target.value })}
+                  placeholder="عنوان انستاباي — مثال: bakaloria@instapay"
+                  dir="ltr"
+                  className="text-left"
+                />
+                <Input
+                  value={paySettings.notes}
+                  onChange={(e) => setPaySettings({ ...paySettings, notes: e.target.value })}
+                  placeholder="ملاحظة للطلاب — مثال: باسم محمد، ارفق رقم العملية"
+                />
+                <Button size="sm" className="w-full bg-brand-gradient" onClick={savePaySettings} disabled={savingPay}>
+                  {savingPay && <Loader2 className="ms-2 h-3 w-3 animate-spin" />}
+                  حفظ إعدادات الدفع
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* الطلبات الفعلية */}
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                المدفوعات الفعلية ({o.paymentsCount}) — الإجمالي المكتمل: {formatPrice(o.revenue)}
-              </CardTitle>
+            <CardHeader className="flex-row items-center justify-between">
+              <CardTitle className="text-base">عمليات الدفع ({adminPayments.items.length})</CardTitle>
+              <Button size="sm" variant="outline" onClick={loadAdminPayments}>
+                <RefreshCw className="ms-1 h-3 w-3" />
+                تحديث
+              </Button>
             </CardHeader>
             <CardContent className="p-0">
-              {stats.recentPayments.length === 0 ? (
+              {adminPayments.items.length === 0 ? (
                 <div className="p-8 text-center text-sm text-muted-foreground">
-                  لا توجد عمليات دفع بعد — عند تفعيل بوابات الدفع ستظهر العمليات الفعلية هنا
+                  لا توجد عمليات دفع بعد — ستظهر طلبات الشراء هنا عند إتمام الطلاب للدفع من السلة
                 </div>
               ) : (
                 <div className="divide-y">
-                  {stats.recentPayments.map((p) => (
+                  {adminPayments.items.map((p) => (
                     <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-4">
-                      <div>
-                        <div className="font-bold text-foreground">{p.courseTitle}</div>
-                        <div className="text-xs text-muted-foreground">{p.userName} • {formatRelativeTime(p.createdAt)}</div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-foreground">{p.courseTitle ?? "—"}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {p.studentName} • {p.studentEmail} • {formatRelativeTime(p.createdAt)}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">
+                          {p.method} — رقم العملية: <span dir="ltr" className="font-bold">{p.reference}</span>
+                          {p.note ? ` • ملاحظة: ${p.note}` : ""}
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-[10px]">{p.method}</Badge>
                         <Badge
                           className={`text-[10px] ${
                             p.status === "COMPLETED"
@@ -542,9 +698,32 @@ export function AdminDashboard() {
                                 : "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400"
                           }`}
                         >
-                          {p.status === "COMPLETED" ? "مكتملة" : p.status === "PENDING" ? "معلقة" : p.status === "REFUNDED" ? "مستردة" : "فاشلة"}
+                          {p.status === "COMPLETED" ? "مكتملة" : p.status === "PENDING" ? "قيد المراجعة" : "مرفوضة"}
                         </Badge>
                         <span className="font-extrabold text-foreground">{formatPrice(p.amount)}</span>
+                        {p.status === "PENDING" && (
+                          <div className="flex gap-1">
+                            <Button
+                              size="sm"
+                              className="h-7 bg-emerald-600 px-2 text-[11px] hover:bg-emerald-700"
+                              onClick={() => handlePaymentAction(p.id, "confirm")}
+                              disabled={paymentActionId === p.id}
+                            >
+                              <CheckCircle2 className="ms-1 h-3 w-3" />
+                              تأكيد وتفعيل
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 border-red-200 px-2 text-[11px] text-red-600 hover:bg-red-50"
+                              onClick={() => handlePaymentAction(p.id, "reject")}
+                              disabled={paymentActionId === p.id}
+                            >
+                              <XCircle className="ms-1 h-3 w-3" />
+                              رفض
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}

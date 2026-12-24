@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import type { User, UserRole } from "@/types";
-import { useFavoritesStore } from "@/store/app-stores";
+import { useFavoritesStore, useCartStore } from "@/store/app-stores";
 import { useNotifications } from "@/store/notifications-store";
 
 interface AuthStore {
@@ -20,7 +20,6 @@ interface AuthStore {
     gradeId?: string;
   }) => Promise<{ success: boolean; redirectTo?: string; error?: string }>;
   logout: () => Promise<void>;
-  loginAs: (role: UserRole) => Promise<void>;
 }
 
 function mapUser(u: {
@@ -48,6 +47,7 @@ function mapUser(u: {
 function loadUserData(user: User) {
   if (user.role === "STUDENT") {
     useFavoritesStore.getState().load();
+    useCartStore.getState().load();
   }
   useNotifications.getState().load();
 }
@@ -130,17 +130,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }
     set({ user: null });
     useFavoritesStore.getState().reset();
+    useCartStore.getState().reset();
     useNotifications.getState().reset();
-  },
-
-  loginAs: async (role) => {
-    // تسجيل دخول سريع بالحسابات الفعلية المخزّنة في قاعدة البيانات
-    const email =
-      role === "ADMIN"
-        ? "admin@bakaloriaa-bey.test"
-        : role === "TEACHER"
-          ? "teacher@bakaloriaa-bey.test"
-          : "student@bakaloriaa-bey.test";
-    return get().login(email, "demo123").then(() => undefined);
   },
 }));

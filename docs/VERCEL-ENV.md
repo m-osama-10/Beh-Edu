@@ -1,127 +1,112 @@
-# متغيرات البيئة للنشر على Vercel — بكالوريا بيه
+# متغيرات النشر على Vercel — بكالوريا بيه
 
-انسخ القيم كما هي في **Vercel → Project → Settings → Environment Variables**
-لكل بيئات Production و Preview و Development.
+هذا الدليل يشرح كل متغير بيئة لازم تضبطه في Vercel قبل النشر، بالترتيب.
 
-> مهم: التخزين المحلي (`.data/uploads`) لا يعمل على Vercel لأن نظام الملفات
-> مؤقت. لذلك يجب تفعيل Cloudflare R2 في الإنتاج حتى يعمل رفع الفيديوهات.
+**كيفية الإضافة:** Vercel → المشروع → Settings → Environment Variables → أضف كل متغير لـ Production و Preview.
 
 ---
 
-## 1) قاعدة البيانات (Supabase)
+## 1) قاعدة البيانات (NEON PostgreSQL)
 
 | المتغير | القيمة |
 | --- | --- |
-| `DATABASE_URL` | `postgresql://postgres.towfnhenuhjflkkgbagi:<كلمة-السر>@aws-0-us-east-1.pooler.supabase.com:6543/postgres` |
-| `DIRECT_URL` | `postgresql://postgres.towfnhenuhjflkkgbagi:<كلمة-السر>@aws-0-us-east-1.pooler.supabase.com:5432/postgres` |
+| `DATABASE_URL` | رابط الاتصال **Pooled** من لوحة Neon (ينتهي بـ `-pooler` و `sslmode=require`) |
+| `DIRECT_URL` | نفس الرابط (يُستخدم احتياطياً) |
 
-- `<كلمة-السر>` = كلمة سر قاعدة بيانات المشروع، مع ترميز URL (مثال: `@` تصبح `%40`).
-- إذا نسيتها: Supabase → Project Settings → Database → **Reset database password**، ثم حدّث المتغيرين.
-- للتحقق سريعاً من صحة الاتصال بعد النشر: افتح `/api/catalog` — يجب أن تُرجع JSON فيه المواد الدراسية.
+خطوات الحصول عليه:
 
-### بديل: أي قاعدة PostgreSQL أخرى
-يمكن استخدام أي مزود PostgreSQL (Neon / Supabase / Railway). بعد إنشاء القاعدة نفّذ:
-`supabase/schema.sql` ثم `scripts/seed-users.ts` لإنشاء حسابات الدخول التجريبية.
+1. سجل حساب مجاني على [neon.tech](https://neon.tech) → أنشئ Project.
+2. من لوحة Neon: **Connection Details** → اختر **Pooled connection** → انسخ الرابط.
+3. الرابط يبدو هكذا:
+   ```
+   postgresql://neondb_owner:********@ep-xxxx-pooler.c-x.us-east-2.aws.neon.tech/neondb?sslmode=require
+   ```
+
+### تجهيز القاعدة مرة واحدة
+
+```bash
+# من جهازك — بعد وضع نفس DATABASE_URL في ملف .env المحلي
+node scripts/apply-schema.mjs      # ينشئ كل الجداول والمشغلات
+node scripts/seed-users.mjs        # يبذر حسابات الأدمن والمدرس والطالب
+```
 
 ---
 
-## 2) التخزين (Cloudflare R2) — مطلوب في الإنتاج
+## 2) الجلسات والمصادقة
 
 | المتغير | القيمة |
 | --- | --- |
-| `R2_ACCOUNT_ID` | `b1b92e783ca5a2d6291ec3ce23d3090a` |
-| `R2_BUCKET` | `bakaloriaa-bey` |
-| `R2_ACCESS_KEY_ID` | مفتاح الوصول من Cloudflare → R2 → Manage API Tokens |
-| `R2_SECRET_ACCESS_KEY` | المفتاح السري المرتبط به |
-| `R2_ENDPOINT` | `https://b1b92e783ca5a2d6291ec3ce23d3090a.r2.cloudflarestorage.com` |
-| `R2_PUBLIC_URL` | `https://pub-xxxx.r2.dev` (اختياري، يفعّل روابط عامة) |
-
-عند ضبط القيم الثلاث الأولى يتحول التطبيق تلقائياً إلى وضع R2 ويستخدم
-روابط موقّعة (presigned) لرفع وتشغيل الملفات.
-
----
-
-## 3) الإعدادات العامة
-
-| المتغير | القيمة |
-| --- | --- |
+| `NEXTAUTH_SECRET` | مفتاح عشوائي ثابت: ولّده بـ `openssl rand -hex 32` |
+| `NEXTAUTH_URL` | رابط الموقع الإنتاجي: `https://your-domain.vercel.app` |
+| `NEXT_PUBLIC_APP_URL` | نفس الرابط |
 | `NEXT_PUBLIC_APP_NAME` | `بكالوريا بيه` |
-| `NEXT_PUBLIC_APP_URL` | رابط موقعك على Vercel (مثال: `https://beh-edu.vercel.app`) |
-| `NEXTAUTH_SECRET` | `4566cef8ed4d1c3eb65ba6142aae42e60ad68ce70ce32fb03305ff816cf555d5` |
-| `NEXTAUTH_URL` | نفس رابط الموقع |
-| `FFMPEG_PATH` | `/usr/bin/ffmpeg` (اختياري — Vercel لا يوفّر ffmpeg، المعالجة تعمل على خادم خارجي) |
+
+> مهم: بعد تغيير `NEXTAUTH_SECRET` ستُسجَّل خروج كل الجلسات الحالية.
+
+---
+
+## 3) التخزين — Cloudflare R2 (إلزامي في الإنتاج)
+
+على Vercel نظام الملفات **مؤقت** — أي ملف يُرفَع على القرص يضيع. لذلك الرفع الفعلي للفيديوهات وPDF والغلاف يتطلب R2. بدونها الرفع يعمل للتطوير فقط (وضع القرص المحلي).
+
+| المتغير | القيمة |
+| --- | --- |
+| `R2_ACCOUNT_ID` | من لوحة Cloudflare → R2 → الحساب |
+| `R2_BUCKET` | `bakaloriaa-bey` |
+| `R2_ACCESS_KEY_ID` | من R2 → Manage API Tokens → إنشاء Token بصلاحيات Object Read & Write |
+| `R2_SECRET_ACCESS_KEY` | السر المقابل |
+| `R2_ENDPOINT` | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` |
+| `R2_PUBLIC_URL` | اتركه فارغاً (الملفات تُقدَّم بروابط موقّعة مؤقتة) |
+
+الفيديوهات تُقدَّم دائماً عبر روابط موقّعة قصيرة العمر مع علامة مائية باسم الطالب — لا حاجة لجعل الـ bucket عاماً.
+
+---
+
+## 4) معالجة الفيديو
+
+| المتغير | القيمة |
+| --- | --- |
+| `VIDEO_ENCRYPTION_KEY` | مفتاح 32 بايت هيكسي: `openssl rand -hex 32` |
+| `FFMPEG_PATH` | `/usr/bin/ffmpeg` (افتراضي — غيّره إن كان ffmpeg في مسار آخر) |
 | `FFPROBE_PATH` | `/usr/bin/ffprobe` |
-| `VIDEO_ENCRYPTION_KEY` | مفتاح تشفير HLS (32 بايت hex) — يُولّد بـ `openssl rand -hex 32` |
-| `LOCAL_STORAGE_DIR` | اتركه فارغاً في الإنتاج |
-
-> ملاحظة: متغيرات `NEXT_PUBLIC_SUPABASE_URL` و `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
-> و `SUPABASE_SERVICE_ROLE_KEY` غير مطلوبة لتشغيل المنصة، لأن كل عمليات
-> قاعدة البيانات تتم عبر اتصال PostgreSQL مباشر.
 
 ---
 
-## 4) خطوات النشر
+## 5) إعدادات الدفع (تُضبط من داخل المنصة — ليست متغيرات بيئة)
 
-### الطريقة الأولى — استلام النشر الجاهز (الأسرع)
-تم بالفعل بناء المشروع بنجاح على Vercel (Build Completed ✓).
-افتح رابط الاستلام خلال مدة صلاحيته لتصبح النشر ملكاً لحسابك:
-`https://vercel.com/claim-deployment?code=79dbf492-0ed4-450e-980f-d2504fb7aace`
-بعد الاستلام: Settings → Environment Variables → أضف متغيرات الأقسام 1+2+3 → ثم Redeploy.
+بعد أول دخول للأدمن:
 
-### الطريقة الثانية — ربط المستودع (دائمة وموصى بها)
-1. المستودع على GitHub جاهز: `m-osama-10/Beh-Edu`.
-2. في Vercel: **Add New Project** → اختر المستودع → Framework Preset: `Next.js`.
-3. أضف المتغيرات أعلاه (القسم 1 + 2 + 3).
-4. اضغط **Deploy** — كل commit جديد على `main` سينشر تلقائياً.
+1. لوحة الأدمن → تبويب **المدفوعات** → بطاقة **إعدادات الدفع**.
+2. أدخل رقم **فودافون كاش** وعنوان **انستاباي** وأي ملاحظات.
+3. اضغط **حفظ** — تظهر فوراً للطلاب في صفحة إتمام الشراء.
 
-> ملاحظة: الإصلاح الأخير (maxDuration = 60) مطلوب لنجاح النشر على خطة Hobby —
-> وهو مضبوط في المستودع بالفعل.
-
-بعد النشر: سجّل الدخول بالحسابات التجريبية:
-
-| الدور | البريد | كلمة المرور |
-| --- | --- | --- |
-| مدير | `admin@bakaloriaa-bey.test` | `demo123` |
-| مدرس | `teacher@bakaloriaa-bey.test` | `demo123` |
-| طالب | `student@bakaloriaa-bey.test` | `demo123` |
-
-> هذه الحسابات تُنشأ عبر `scripts/seed-users.ts` بعد تطبيق `supabase/schema.sql`
-> على قاعدة البيانات.
+طلبات الشراء تصل نفس التبويب: راجع رقم العملية → **تأكيد وتفعيل** (يُنشئ الاشتراك ويُشعر الطالب) أو **رفض**.
 
 ---
 
-## 5) التشغيل المحلي (بدون أي حسابات خارجية)
+## 6) خطوات النشر الكاملة
 
 ```bash
-bun install
-bun run scripts/local-db.ts      # يشغّل PostgreSQL محلي على 127.0.0.1:5433
-node scripts/seed-demo-content.mjs
-bun run dev
-```
+# 1) ارفع الكود إلى GitHub
+git push origin main
 
-ثم افتح `http://localhost:3000` وسجّل الدخول بالحسابات أعلاه.
-التخزين في هذا الوضع محلي داخل `.data/uploads`، ورفع الفيديو والاختبارات يعمل بالكامل.
+# 2) في Vercel: Add New Project → اختر المستودع → Deploy
+
+# 3) أضف كل متغيرات البيئة أعلاه ثم redeploy
+
+# 4) طبّق المخطط على قاعدة Neon (مرة واحدة)
+
+# 5) افتح الموقع → سجّل دخول الأدمن → اضبط إعدادات الدفع → أنشئ المدرسين
+```
 
 ---
 
-## 6) اختبار سريع بعد النشر
-
-```bash
-curl -s https://<your-domain>/api/catalog | head -c 200
-curl -s -X POST https://<your-domain>/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"teacher@bakaloriaa-bey.test","password":"demo123"}'
-```
-
-النتيجة المتوقعة: JSON فيه `"redirectTo":"teacher-dashboard"`.
-
----
-
-## 7) أخطاء معروفة وحلولها
+## أخطاء شائعة وحلولها
 
 | الخطأ | السبب | الحل |
 | --- | --- | --- |
-| `حدث خطأ غير متوقع أثناء تسجيل الدخول` | `DATABASE_URL` فارغ أو كلمة السر خاطئة | صحّح المتغير ثم أعد النشر |
-| `Tenant or user not found` | مرجع المشروع أو المنطقة أو كلمة السر غير صحيحة | تأكد من `postgres.towfnhenuhjflkkgbagi` و `aws-0-us-east-1` |
-| رفع الفيديو لا يعمل على Vercel | متغيرات R2 غير مكتملة | أكمل القسم 2 |
-| `relation "users" does not exist` | لم يُطبَّق مخطط قاعدة البيانات | نفّذ `supabase/schema.sql` |
+| `حدث خطأ غير متوقع أثناء تسجيل الدخول` | `DATABASE_URL` فارغ أو خاطئ | صحّح الرابط ثم Redeploy |
+| `relation "users" does not exist` | لم يُطبَّق المخطط | نفّذ `node scripts/apply-schema.mjs` |
+| الرفع يفشل في الإنتاج ويحفظ محلياً | R2 غير مضبوط | املأ متغيرات R2 الخمسة |
+| الفيديو لا يعمل بعد الرفع | المعالجة (HLS) لم تكتمل | انتظر — الحالة تتحول من PROCESSING إلى READY |
+| رابط `Tenant or user not found` | رابط قاعدة خاطئ | استخدم رابط **Pooled** من Neon كما هو |

@@ -301,6 +301,7 @@ export type RouteName =
   | "forgot-password"
   | "teacher-onboarding"
   | "favorites"
+  | "cart"
   | "notifications"
   | "certificates"
   | "search"

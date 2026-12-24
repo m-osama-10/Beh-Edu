@@ -489,58 +489,14 @@ export function TeacherDashboard() {
             </div>
           )}
 
-          {/* Announcements */}
+          {/* Announcements — حقيقية: حفظ في قاعدة البيانات + إشعار فعلي للطلاب المسجلين */}
           {activeTab === "announcements" && (
-            <Card>
-              <CardHeader><CardTitle className="text-base">إنشاء إعلان جديد</CardTitle></CardHeader>
-              <CardContent className="space-y-3">
-                <div className="space-y-2">
-                  <Label>عنوان الإعلان</Label>
-                  <Input placeholder="مثال: بث مباشر مراجعة نهائية" />
-                </div>
-                <div className="space-y-2">
-                  <Label>المحتوى</Label>
-                  <Textarea rows={4} placeholder="اكتب محتوى الإعلان هنا..." />
-                </div>
-                <div className="space-y-2">
-                  <Label>الكورس</Label>
-                  <Select>
-                    <SelectTrigger><SelectValue placeholder="اختر الكورس" /></SelectTrigger>
-                    <SelectContent>
-                      {courses.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>{c.title}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button className="bg-brand-gradient" onClick={() => toast.success("تم نشر الإعلان بنجاح")}>
-                  <Megaphone className="ms-1 h-4 w-4" />
-                  نشر الإعلان
-                </Button>
-              </CardContent>
-            </Card>
+            <AnnouncementsPanel courses={courses} />
           )}
 
-          {/* Settings */}
+          {/* Settings — حفظ فعلي في قاعدة البيانات */}
           {activeTab === "settings" && (
-            <Card>
-              <CardHeader><CardTitle className="text-base">الملف التعريفي</CardTitle></CardHeader>
-              <CardContent className="space-y-3">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label>الاسم</Label>
-                    <Input defaultValue={user.name} />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>البريد الإلكتروني</Label>
-                    <Input defaultValue={user.email} dir="ltr" disabled />
-                  </div>
-                </div>
-                <Button className="bg-brand-gradient" onClick={() => toast.success("تم حفظ التغييرات")}>
-                  حفظ التغييرات
-                </Button>
-              </CardContent>
-            </Card>
+            <TeacherSettingsPanel user={user} />
           )}
         </div>
       </div>
@@ -710,28 +666,17 @@ function SectionManager({
   section: any;
   onUpdated: () => void;
 }) {
-  const [showAddLesson, setShowAddLesson] = useState(false);
-  const [newLessonTitle, setNewLessonTitle] = useState("");
+  const [addLessonOpen, setAddLessonOpen] = useState(false);
   const [lessons, setLessons] = useState<any[]>(section.lessons ?? []);
 
-  const handleAddLesson = async () => {
-    if (!newLessonTitle.trim()) return;
-    const res = await createLesson(courseId, section.id, { title: newLessonTitle });
-    if (res.error) {
-      toast.error(res.error);
-    } else {
-      toast.success("تم إضافة الدرس بنجاح");
-      setNewLessonTitle("");
-      setShowAddLesson(false);
-      // Refresh section data
-      const refreshed = await fetch(`/api/courses/${courseId}/sections`).then(r => r.json());
-      if (refreshed.sections) {
-        const s = refreshed.sections.find((x: any) => x.id === section.id);
-        if (s) setLessons(s.lessons ?? []);
-      }
-      onUpdated();
+  const refreshLessons = useCallback(async () => {
+    const refreshed = await fetch(`/api/courses/${courseId}/sections`).then(r => r.json());
+    if (refreshed.sections) {
+      const s = refreshed.sections.find((x: any) => x.id === section.id);
+      if (s) setLessons(s.lessons ?? []);
     }
-  };
+    onUpdated();
+  }, [courseId, section.id, onUpdated]);
 
   return (
     <AccordionItem value={section.id} className="border rounded-lg px-3">
@@ -768,35 +713,268 @@ function SectionManager({
           )}
         </div>
 
-        {showAddLesson ? (
-          <div className="mt-2 flex gap-2">
-            <Input
-              placeholder="عنوان الدرس"
-              value={newLessonTitle}
-              onChange={(e) => setNewLessonTitle(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleAddLesson()}
-              className="text-sm"
-            />
-            <Button size="sm" className="bg-brand-gradient" onClick={handleAddLesson}>
-              حفظ
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setShowAddLesson(false)}>
-              إلغاء
-            </Button>
-          </div>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mt-2 w-full text-xs"
-            onClick={() => setShowAddLesson(true)}
-          >
-            <Plus className="ms-1 h-3 w-3" />
-            إضافة درس
-          </Button>
-        )}
+        {/* إضافة درس كامل: عنوان + وصف + فيديو + ملفات PDF في خطوة واحدة */}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mt-2 w-full text-xs"
+          onClick={() => setAddLessonOpen(true)}
+        >
+          <Plus className="ms-1 h-3 w-3" />
+          إضافة درس جديد
+        </Button>
+        <CreateLessonDialog
+          open={addLessonOpen}
+          onOpenChange={setAddLessonOpen}
+          courseId={courseId}
+          sectionId={section.id}
+          sectionTitle={section.title}
+          onCreated={refreshLessons}
+        />
       </AccordionContent>
     </AccordionItem>
+  );
+}
+
+// ============ Create Lesson Dialog ============
+// نموذج إضافة درس كامل: عنوان + وصف + رفع فيديو + رفع ملفات PDF في خطوة واحدة
+// الدرس يُنشأ فعلياً ثم يُرفع الفيديو والملفات ويُربط كل شيء بقاعدة البيانات.
+
+function CreateLessonDialog({
+  open,
+  onOpenChange,
+  courseId,
+  sectionId,
+  sectionTitle,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  courseId: string;
+  sectionId: string;
+  sectionTitle: string;
+  onCreated: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [isPreview, setIsPreview] = useState(false);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [pdfFiles, setPdfFiles] = useState<File[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [stage, setStage] = useState("");
+
+  const reset = () => {
+    setTitle("");
+    setDescription("");
+    setIsPreview(false);
+    setVideoFile(null);
+    setPdfFiles([]);
+    setStage("");
+  };
+
+  const handleClose = (v: boolean) => {
+    onOpenChange(v);
+    if (!v) reset();
+  };
+
+  const handleSave = async () => {
+    if (!title.trim()) {
+      toast.error("عنوان الدرس مطلوب");
+      return;
+    }
+    setSaving(true);
+    try {
+      // 1) إنشاء الدرس فعلياً
+      setStage("جاري إنشاء الدرس...");
+      const res = await createLesson(courseId, sectionId, {
+        title: title.trim(),
+        description: description.trim() || undefined,
+        isPreview,
+      });
+      if (res.error || !res.data?.lesson) {
+        toast.error(res.error ?? "فشل إنشاء الدرس");
+        return;
+      }
+      const lessonId: string = res.data.lesson.id;
+
+      // 2) رفع الفيديو إن وجد (رفع فعلي إلى التخزين + ربط بالدرس)
+      if (videoFile) {
+        setStage(
+          `جاري رفع الفيديو (${(videoFile.size / 1024 / 1024).toFixed(1)} MB)... قد يستغرق وقتاً حسب سرعة الإنترنت`,
+        );
+        const vRes = await uploadAndAttachVideo(videoFile, lessonId, setStage);
+        if (!vRes.success) {
+          toast.error(vRes.error ?? "فشل رفع الفيديو — الدرس أُنشئ بدون فيديو، يمكنك رفعه لاحقاً");
+        }
+      }
+
+      // 3) رفع ملفات PDF (رفع فعلي لكل ملف + ربط بالدرس)
+      for (const pdf of pdfFiles) {
+        setStage(`جاري رفع الملف: ${pdf.name}`);
+        const pRes = await uploadAndAttachPdf(pdf, lessonId);
+        if (!pRes.success) {
+          toast.error(`فشل رفع الملف ${pdf.name}`);
+        }
+      }
+
+      toast.success(
+        `تم إنشاء الدرس "${title.trim()}" بنجاح${videoFile ? " مع الفيديو" : ""}${pdfFiles.length ? ` و${pdfFiles.length} ملف` : ""}`,
+      );
+      handleClose(false);
+      onCreated();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleClose}>
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-right">إضافة درس جديد — {sectionTitle}</DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {/* العنوان */}
+          <div className="space-y-2">
+            <Label>عنوان الدرس *</Label>
+            <Input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="مثال: المشتقات — القواعد الأساسية"
+            />
+          </div>
+
+          {/* الوصف */}
+          <div className="space-y-2">
+            <Label>وصف الدرس</Label>
+            <Textarea
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="ماذا سيتعلم الطالب في هذا الدرس؟ (اختياري)"
+            />
+          </div>
+
+          {/* الفيديو */}
+          <div className="space-y-2">
+            <Label className="flex items-center gap-1.5">
+              <Video className="h-4 w-4 text-primary" />
+              فيديو الدرس
+            </Label>
+            <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed p-4 text-center transition hover:bg-muted/50">
+              <input
+                type="file"
+                accept="video/*"
+                className="hidden"
+                onChange={(e) => setVideoFile(e.target.files?.[0] ?? null)}
+                disabled={saving}
+              />
+              <Upload className="h-5 w-5 text-primary" />
+              {videoFile ? (
+                <div className="text-xs">
+                  <span className="font-bold text-foreground">{videoFile.name}</span>
+                  <span className="text-muted-foreground"> ({(videoFile.size / 1024 / 1024).toFixed(1)} MB)</span>
+                </div>
+              ) : (
+                <span className="text-xs text-muted-foreground">اختر ملف الفيديو (اختياري — يمكنك رفعه لاحقاً)</span>
+              )}
+            </label>
+            {videoFile && (
+              <button
+                className="text-[11px] text-destructive hover:underline"
+                onClick={() => setVideoFile(null)}
+              >
+                إزالة الفيديو المختار
+              </button>
+            )}
+          </div>
+
+          {/* ملفات PDF */}
+          <div className="space-y-2">
+            <Label className="flex items-center gap-1.5">
+              <FileText className="h-4 w-4 text-amber-500" />
+              ملفات PDF
+            </Label>
+            <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed p-4 text-center transition hover:bg-muted/50">
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                multiple
+                className="hidden"
+                onChange={(e) => setPdfFiles(Array.from(e.target.files ?? []))}
+                disabled={saving}
+              />
+              <Upload className="h-5 w-5 text-amber-500" />
+              <span className="text-xs text-muted-foreground">
+                {pdfFiles.length > 0
+                  ? `${pdfFiles.length} ملف مختار — اضغط لإضافة المزيد`
+                  : "اختر ملفات الملزمة (اختياري — يمكن اختيار أكثر من ملف)"}
+              </span>
+            </label>
+            {pdfFiles.length > 0 && (
+              <div className="space-y-1">
+                {pdfFiles.map((f, i) => (
+                  <div key={i} className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1 text-[11px]">
+                    <FileText className="h-3 w-3 text-amber-500" />
+                    <span className="flex-1 truncate">{f.name}</span>
+                    <span className="text-muted-foreground">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
+                    <button
+                      className="text-destructive hover:underline"
+                      onClick={() => setPdfFiles(pdfFiles.filter((_, x) => x !== i))}
+                    >
+                      إزالة
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* درس تجريبي مجاني */}
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="lesson-preview"
+              checked={isPreview}
+              onChange={(e) => setIsPreview(e.target.checked)}
+              className="h-4 w-4 rounded"
+            />
+            <Label htmlFor="lesson-preview" className="text-sm cursor-pointer">
+              درس تجريبي مجاني (متاح قبل الاشتراك)
+            </Label>
+          </div>
+
+          {/* حالة الرفع */}
+          {saving && stage && (
+            <div className="flex items-center gap-2 rounded-lg bg-primary/5 p-2 text-xs text-primary">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {stage}
+            </div>
+          )}
+
+          {/* الأزرار */}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => handleClose(false)} disabled={saving}>
+              إلغاء
+            </Button>
+            <Button className="bg-brand-gradient" onClick={handleSave} disabled={saving}>
+              {saving ? (
+                <>
+                  <Loader2 className="ms-2 h-4 w-4 animate-spin" />
+                  جاري الحفظ...
+                </>
+              ) : (
+                <>
+                  <Plus className="ms-1 h-4 w-4" />
+                  إنشاء الدرس
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1194,6 +1372,269 @@ function QuizBuilder({ lessonId, onSaved }: { lessonId: string; onSaved: () => v
           إلغاء
         </Button>
       </div>
+    </div>
+  );
+}
+
+// ============ Announcements Panel (حقيقية) ============
+// حفظ فعلي في جدول announcements + إشعار حقيقي لكل طالب مسجل في الكورس
+
+interface AnnouncementItem {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  courseTitle: string;
+}
+
+function AnnouncementsPanel({ courses }: { courses: RealCourse[] }) {
+  const [annTitle, setAnnTitle] = useState("");
+  const [annContent, setAnnContent] = useState("");
+  const [annCourse, setAnnCourse] = useState("");
+  const [publishing, setPublishing] = useState(false);
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadAnnouncements = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/announcements", { credentials: "include" });
+      if (res.ok) {
+        const data = await res.json();
+        setAnnouncements(data.announcements ?? []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAnnouncements();
+  }, [loadAnnouncements]);
+
+  const handlePublish = async () => {
+    if (!annTitle.trim() || annTitle.trim().length < 3) {
+      toast.error("عنوان الإعلان مطلوب (3 أحرف على الأقل)");
+      return;
+    }
+    if (!annContent.trim()) {
+      toast.error("محتوى الإعلان مطلوب");
+      return;
+    }
+    if (!annCourse) {
+      toast.error("اختر الكورس المستهدف");
+      return;
+    }
+    setPublishing(true);
+    try {
+      const res = await fetch("/api/announcements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ courseId: annCourse, title: annTitle.trim(), content: annContent.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل نشر الإعلان");
+        return;
+      }
+      toast.success(`تم نشر الإعلان وإرسال إشعار فعلي لـ ${data.notifiedStudents} طالب مسجل`);
+      setAnnTitle("");
+      setAnnContent("");
+      setAnnCourse("");
+      loadAnnouncements();
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader><CardTitle className="text-base">إنشاء إعلان جديد — يصل فعلياً لطلاب الكورس</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="space-y-2">
+            <Label>عنوان الإعلان *</Label>
+            <Input value={annTitle} onChange={(e) => setAnnTitle(e.target.value)} placeholder="مثال: بث مباشر مراجعة نهائية" />
+          </div>
+          <div className="space-y-2">
+            <Label>المحتوى *</Label>
+            <Textarea rows={4} value={annContent} onChange={(e) => setAnnContent(e.target.value)} placeholder="اكتب محتوى الإعلان هنا..." />
+          </div>
+          <div className="space-y-2">
+            <Label>الكورس *</Label>
+            <Select value={annCourse} onValueChange={setAnnCourse}>
+              <SelectTrigger><SelectValue placeholder="اختر الكورس" /></SelectTrigger>
+              <SelectContent>
+                {courses.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>{c.title}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-[11px] text-muted-foreground">
+              سيصل الإعلان كإشعار فعلي لكل الطلاب المسجلين في هذا الكورس
+            </p>
+          </div>
+          <Button className="bg-brand-gradient" onClick={handlePublish} disabled={publishing}>
+            {publishing ? (
+              <>
+                <Loader2 className="ms-1 h-4 w-4 animate-spin" />
+                جاري النشر...
+              </>
+            ) : (
+              <>
+                <Megaphone className="ms-1 h-4 w-4" />
+                نشر الإعلان
+              </>
+            )}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">إعلاناتي السابقة ({announcements.length})</CardTitle></CardHeader>
+        <CardContent className="p-0">
+          {loading ? (
+            <div className="flex justify-center py-6">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            </div>
+          ) : announcements.length === 0 ? (
+            <div className="py-6 text-center text-sm text-muted-foreground">لا توجد إعلانات منشورة بعد</div>
+          ) : (
+            <div className="divide-y">
+              {announcements.map((a) => (
+                <div key={a.id} className="p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-foreground">{a.title}</span>
+                    <Badge variant="secondary" className="text-[10px]">{a.courseTitle}</Badge>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground line-clamp-2">{a.content}</p>
+                  <p className="mt-1 text-[10px] text-muted-foreground">{formatRelativeTime(a.createdAt)}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+// ============ Teacher Settings Panel (حقيقية) ============
+// تحديث الاسم والهاتف فعلياً عبر PATCH /api/auth/profile + تغيير كلمة المرور فعلياً
+
+function TeacherSettingsPanel({ user }: { user: { name: string; email: string } }) {
+  const [name, setName] = useState(user.name);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  const saveProfile = async () => {
+    if (name.trim().length < 2) {
+      toast.error("الاسم يجب أن يكون حرفين على الأقل");
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const res = await fetch("/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل حفظ البيانات");
+        return;
+      }
+      toast.success("تم حفظ البيانات فعلياً");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const changePassword = async () => {
+    if (!currentPassword || !newPassword) {
+      toast.error("أدخل كلمة المرور الحالية والجديدة");
+      return;
+    }
+    if (newPassword.length < 6) {
+      toast.error("كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("كلمتا المرور غير متطابقتين");
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل تغيير كلمة المرور");
+        return;
+      }
+      toast.success("تم تغيير كلمة المرور فعلياً");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader><CardTitle className="text-base">الملف التعريفي</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>الاسم</Label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label>البريد الإلكتروني</Label>
+              <Input defaultValue={user.email} dir="ltr" disabled />
+            </div>
+          </div>
+          <Button className="bg-brand-gradient" onClick={saveProfile} disabled={savingProfile}>
+            {savingProfile && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
+            حفظ التغييرات
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">تغيير كلمة المرور</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="space-y-2">
+            <Label>كلمة المرور الحالية</Label>
+            <Input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} dir="ltr" />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>كلمة المرور الجديدة</Label>
+              <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} dir="ltr" />
+            </div>
+            <div className="space-y-2">
+              <Label>تأكيد كلمة المرور الجديدة</Label>
+              <Input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} dir="ltr" />
+            </div>
+          </div>
+          <Button className="bg-brand-gradient" onClick={changePassword} disabled={changingPassword}>
+            {changingPassword && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
+            تغيير كلمة المرور
+          </Button>
+        </CardContent>
+      </Card>
     </div>
   );
 }
