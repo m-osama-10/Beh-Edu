@@ -109,3 +109,6 @@ server.log
 
 # Local-only files (secrets for deploy)
 vercel-env-local.md
+
+*.pid
+.data/
