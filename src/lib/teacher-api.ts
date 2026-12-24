@@ -1,7 +1,6 @@
 /**
  * Client-side API helpers for teacher operations.
- * All functions call the Next.js API routes which use the admin Supabase client
- * (server-side only, with service-role key for RLS bypass).
+ * All functions call the Next.js API routes (server-side only, session-cookie auth).
  */
 
 export interface CourseInput {

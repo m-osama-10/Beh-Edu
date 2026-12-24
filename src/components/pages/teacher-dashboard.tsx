@@ -16,7 +16,8 @@ import {
   type LessonInput,
   type QuizInput,
 } from "@/lib/teacher-api";
-import { SUBJECTS, GRADES, formatPrice, formatNumber, formatRelativeTime } from "@/data/mock-data";
+import { formatPrice, formatNumber, formatRelativeTime } from "@/data/formatters";
+import { useCatalog } from "@/hooks/use-catalog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -84,20 +85,18 @@ const NAV = [
   { id: "settings", label: "الإعدادات", icon: Settings },
 ];
 
-const REVENUE_DATA = [
-  { month: "يناير", revenue: 145000, students: 320 },
-  { month: "فبراير", revenue: 168000, students: 380 },
-  { month: "مارس", revenue: 192000, students: 425 },
-  { month: "أبريل", revenue: 215000, students: 470 },
-  { month: "مايو", revenue: 198000, students: 442 },
-  { month: "يونيو", revenue: 234000, students: 510 },
-  { month: "يوليو", revenue: 268000, students: 580 },
-  { month: "أغسطس", revenue: 312000, students: 670 },
-  { month: "سبتمبر", revenue: 425000, students: 920 },
-  { month: "أكتوبر", revenue: 387000, students: 850 },
-  { month: "نوفمبر", revenue: 342000, students: 765 },
-  { month: "ديسمبر", revenue: 295000, students: 645 },
-];
+const REVENUE_DATA_EMPTY: Array<{ month: string; revenue: number }> = [];
+
+interface TeacherStats {
+  totalStudents: number;
+  totalCourses: number;
+  totalLessons: number;
+  averageRating: number;
+  ratingCount: number;
+  totalRevenue: number;
+  monthlyRevenue: Array<{ month: string; revenue: number; payments: number }>;
+  recentStudents: Array<{ name: string; avatarUrl: string | null; courseTitle: string; enrolledAt: string }>;
+}
 
 interface RealCourse {
   id: string;
@@ -118,11 +117,16 @@ interface RealCourse {
 export function TeacherDashboard() {
   const navigate = useRouterStore((s) => s.navigate);
   const { user, isHydrated } = useAuthStore();
+  // المواد والصفوف الفعلية من قاعدة البيانات
+  const { subjects: catalogSubjects, grades: catalogGrades } = useCatalog();
+  const SUBJECTS = catalogSubjects.map((s) => ({ id: s.id, name: s.name }));
+  const GRADES = catalogGrades.map((g) => ({ id: g.id, name: g.name }));
   const [activeTab, setActiveTab] = useState("overview");
   const [courseModalOpen, setCourseModalOpen] = useState(false);
   const [courses, setCourses] = useState<RealCourse[]>([]);
   const [loadingCourses, setLoadingCourses] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [tStats, setTStats] = useState<TeacherStats | null>(null);
 
   // Wait for auth hydration
   useEffect(() => {
@@ -147,6 +151,13 @@ export function TeacherDashboard() {
       setCourses(res.data.courses as RealCourse[]);
     }
     setLoadingCourses(false);
+    // الإحصائيات الفعلية من قاعدة البيانات
+    try {
+      const statsRes = await fetch("/api/teacher/stats", { credentials: "include" });
+      if (statsRes.ok) setTStats(await statsRes.json());
+    } catch {
+      // الإحصائيات تظل فارغة — لا أرقام وهمية
+    }
   }, []);
 
   useEffect(() => {
@@ -170,9 +181,14 @@ export function TeacherDashboard() {
     return null;
   }
 
-  const totalStudents = courses.reduce((s, c) => s + (c.student_count ?? 0), 0);
+  const totalStudents = tStats?.totalStudents ?? 0;
   const totalCourses = courses.length;
-  const totalRevenue = courses.length * 28500; // mock estimate
+  // الإيرادات والتقييم — أرقام فعلية من قاعدة البيانات (بدون أي تقديرات)
+  const totalRevenue = tStats?.totalRevenue ?? 0;
+  const monthlyRevenue = tStats?.monthlyRevenue ?? REVENUE_DATA_EMPTY;
+  const averageRating = tStats && tStats.ratingCount > 0 ? tStats.averageRating : 0;
+  const ratingCount = tStats?.ratingCount ?? 0;
+  const recentStudents = tStats?.recentStudents ?? [];
 
   return (
     <div className="container mx-auto px-4 py-6 md:py-8">
@@ -233,10 +249,10 @@ export function TeacherDashboard() {
             <div className="space-y-6">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {[
-                  { icon: Users, label: "إجمالي الطلاب", value: formatNumber(totalStudents), change: "+12%", up: true },
-                  { icon: BookOpen, label: "الكورسات", value: totalCourses, change: `+${totalCourses}`, up: true },
-                  { icon: DollarSign, label: "الإيرادات الشهرية", value: formatPrice(totalRevenue), change: "+18%", up: true },
-                  { icon: Star, label: "متوسط التقييم", value: "4.9", change: "+0.1", up: true },
+                  { icon: Users, label: "إجمالي الطلاب", value: formatNumber(totalStudents), change: "مسجلون في كورساتك", up: true },
+                  { icon: BookOpen, label: "الكورسات", value: totalCourses, change: `${courses.filter((c) => c.is_published).length} منشور`, up: true },
+                  { icon: DollarSign, label: "إجمالي الإيرادات", value: formatPrice(totalRevenue), change: "مدفوعات مكتملة فعلية", up: true },
+                  { icon: Star, label: "متوسط التقييم", value: ratingCount > 0 ? `${averageRating}/5` : "—", change: `${ratingCount} تقييم فعلي`, up: true },
                 ].map((stat) => (
                   <Card key={stat.label}>
                     <CardContent className="p-4">
@@ -265,7 +281,12 @@ export function TeacherDashboard() {
                 </CardHeader>
                 <CardContent>
                   <ResponsiveContainer width="100%" height={250}>
-                    <AreaChart data={REVENUE_DATA}>
+                    {monthlyRevenue.length === 0 ? (
+                      <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+                        لا توجد مدفوعات فعلية بعد — ستظهر الإيرادات هنا عند اشتراك الطلاب
+                      </div>
+                    ) : (
+                    <AreaChart data={monthlyRevenue}>
                       <defs>
                         <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#1A5F7A" stopOpacity={0.4} />
@@ -281,6 +302,7 @@ export function TeacherDashboard() {
                       />
                       <Area type="monotone" dataKey="revenue" stroke="#1A5F7A" strokeWidth={2} fill="url(#colorRev)" />
                     </AreaChart>
+                    )}
                   </ResponsiveContainer>
                 </CardContent>
               </Card>
@@ -387,12 +409,31 @@ export function TeacherDashboard() {
           {/* Students */}
           {activeTab === "students" && (
             <Card>
-              <CardContent className="p-6 text-center">
-                <Users className="mx-auto mb-3 h-12 w-12 text-muted-foreground" />
-                <h3 className="mb-2 font-bold">قائمة الطلاب</h3>
-                <p className="text-sm text-muted-foreground">
-                  سيظهر هنا قائمة بكل الطلاب المسجلين في كورساتك مع تقدمهم في كل درس.
-                </p>
+              <CardHeader>
+                <CardTitle className="text-base">الطلاب المسجلون في كورساتك ({recentStudents.length})</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {recentStudents.length === 0 ? (
+                  <div className="py-8 text-center text-sm text-muted-foreground">
+                    لا يوجد طلاب مسجلون بعد — سيظهرون هنا فور اشتراكهم في كورساتك
+                  </div>
+                ) : (
+                  <div className="divide-y">
+                    {recentStudents.map((s, i) => (
+                      <div key={i} className="flex items-center gap-3 py-3">
+                        <Avatar className="h-9 w-9">
+                          <AvatarImage src={s.avatarUrl ?? undefined} alt={s.name} />
+                          <AvatarFallback className="bg-primary/10 text-primary">{s.name.slice(0, 2)}</AvatarFallback>
+                        </Avatar>
+                        <div className="flex-1">
+                          <div className="text-sm font-bold text-foreground">{s.name}</div>
+                          <div className="text-xs text-muted-foreground">{s.courseTitle}</div>
+                        </div>
+                        <span className="text-[10px] text-muted-foreground">{formatRelativeTime(s.enrolledAt)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}
@@ -404,12 +445,12 @@ export function TeacherDashboard() {
                 <Card><CardContent className="p-4">
                   <Wallet className="mb-2 h-6 w-6 text-emerald-500" />
                   <div className="text-xl font-extrabold">{formatPrice(totalRevenue)}</div>
-                  <div className="text-xs text-muted-foreground">إيرادات الشهر</div>
+                  <div className="text-xs text-muted-foreground">إجمالي الإيرادات (مدفوعات مكتملة)</div>
                 </CardContent></Card>
                 <Card><CardContent className="p-4">
                   <TrendingUp className="mb-2 h-6 w-6 text-primary" />
-                  <div className="text-xl font-extrabold">{formatPrice(totalRevenue * 12)}</div>
-                  <div className="text-xs text-muted-foreground">إجمالي الإيرادات</div>
+                  <div className="text-xl font-extrabold">{monthlyRevenue.length}</div>
+                  <div className="text-xs text-muted-foreground">شهر فيها مدفوعات</div>
                 </CardContent></Card>
                 <Card><CardContent className="p-4">
                   <DollarSign className="mb-2 h-6 w-6 text-amber-500" />
@@ -423,10 +464,15 @@ export function TeacherDashboard() {
                 </CardContent></Card>
               </div>
               <Card>
-                <CardHeader><CardTitle className="text-base">الإيرادات الشهرية</CardTitle></CardHeader>
+                <CardHeader><CardTitle className="text-base">الإيرادات الشهرية الفعلية</CardTitle></CardHeader>
                 <CardContent>
                   <ResponsiveContainer width="100%" height={280}>
-                    <BarChart data={REVENUE_DATA}>
+                    {monthlyRevenue.length === 0 ? (
+                      <div className="flex h-[280px] items-center justify-center text-sm text-muted-foreground">
+                        لا توجد مدفوعات فعلية بعد — عند تفعيل بوابات الدفع ستظهر إيراداتك الحقيقية هنا
+                      </div>
+                    ) : (
+                    <BarChart data={monthlyRevenue}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
                       <XAxis dataKey="month" tick={{ fontSize: 11, fontFamily: "IBM Plex Sans Arabic" }} />
                       <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `${v / 1000}K`} />
@@ -436,6 +482,7 @@ export function TeacherDashboard() {
                       />
                       <Bar dataKey="revenue" fill="#1A5F7A" radius={[6, 6, 0, 0]} />
                     </BarChart>
+                    )}
                   </ResponsiveContainer>
                 </CardContent>
               </Card>
@@ -1162,6 +1209,10 @@ function CreateCourseModal({
   onOpenChange: (v: boolean) => void;
   onCreated: () => void;
 }) {
+  // المواد والصفوف الفعلية من قاعدة البيانات
+  const { subjects: catalogSubjects, grades: catalogGrades } = useCatalog();
+  const SUBJECTS = catalogSubjects.map((s) => ({ id: s.id, name: s.name }));
+  const GRADES = catalogGrades.map((g) => ({ id: g.id, name: g.name }));
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<CourseInput>({

@@ -20,7 +20,6 @@ import {
   Star,
   ArrowLeft,
   Wifi,
-  Lock,
   Smartphone,
   GraduationCap,
   TrendingUp,
@@ -29,14 +28,12 @@ import {
   CheckCircle2,
   Quote,
 } from "lucide-react";
-import {
-  COURSES,
-  TEACHERS,
-  SUBJECTS,
-  PLATFORM_STATS,
-  formatNumber,
-} from "@/data/mock-data";
+import { formatNumber } from "@/data/formatters";
+import { useCatalog } from "@/hooks/use-catalog";
+import { adaptDbCourse } from "@/lib/course-adapter";
+import { listPublicCourses } from "@/lib/teacher-api";
 import { CourseCardSkeleton } from "@/components/shared/empty-state";
+import type { Course, Teacher, Subject } from "@/types";
 
 const FEATURES = [
   {
@@ -55,16 +52,16 @@ const FEATURES = [
   },
   {
     icon: Award,
-    title: "شهادات معتمدة",
+    title: "شهادات إتمام",
     description:
       "احصل على شهادة إتمام لكل كورس تكمله بنجاح. الشهادات قابلة للتحميل ومشاركتها مع المؤسسات التعليمية وأولياء الأمور.",
-    color: "#FFD700",
+    color: "#B8860B",
   },
   {
     icon: Users,
-    title: "أفضل المدرسين",
+    title: "مدرسون معتمدون",
     description:
-      "نخبة من المدرسين المصريين المعتمدين بخبرات تتجاوز 10 سنوات في تدريس الثانوية العامة. تم اختيارهم بعناية لضمان جودة التعليم.",
+      "كل مدرس على المنصة يخضع لمراجعة الإدارة قبل الاعتماد، وتقييماته تأتي من مراجعات حقيقية كتبها طلاب مسجلون في كورساته.",
     color: "#D62828",
   },
   {
@@ -94,51 +91,111 @@ const STEPS = [
     number: "02",
     title: "اختر كورساتك",
     description:
-      "تصفح مئات الكورسات من أفضل المدرسين. استخدم الفلاتر للعثور على الكورس المناسب لمستواك وميزانيتك.",
+      "تصفح الكورسات المتاحة من المدرسين المعتمدين. استخدم الفلاتر للعثور على الكورس المناسب لمستواك وميزانيتك.",
   },
   {
     number: "03",
     title: "ابدأ التعلم فوراً",
     description:
-      "ادفع بأي طريقة مناسبة (فودافون كاش، إنستاباي، فوري) وابدأ المشاهدة فوراً مع وضع توفير الباقة لتقليل الاستهلاك.",
+      "اشترك في الكورس وابدأ المشاهدة فوراً مع وضع توفير الباقة لتقليل الاستهلاك، وتتبع تقدمك درساً بدرس.",
   },
 ];
 
-const TESTIMONIALS = [
-  {
-    name: "أحمد محمود",
-    role: "طالب صف ثالث ثانوي - القاهرة",
-    avatar: "https://api.dicebear.com/7.x/initials/svg?seed=Ah&backgroundColor=1A5F7A",
-    rating: 5,
-    text: "بكالوريا بيه غيرت حياتي الدراسية. الكورسات ممتازة وأسعارها مناسبة جداً. خاصية توفير الباقة ساعدتني أكمل دراستي رغم إن باقة الإنترنت عندي صغيرة. أنصح كل زملائي بالمنصة.",
-  },
-  {
-    name: "فاطمة علي",
-    role: "طالبة صف ثالث ثانوي - الإسكندرية",
-    avatar: "https://api.dicebear.com/7.x/initials/svg?seed=Fa&backgroundColor=D62828",
-    rating: 5,
-    text: "أ. منى السيد شرحها للنحو رائع جداً. كنت بكره النحو وبقيت بحبه. الفيديوهات بجودة ممتازة وبتستهلك باقة قليلة. حصلت على 95% في امتحان النحو في الفصل الدراسي الأول.",
-  },
-  {
-    name: "محمود السيد",
-    role: "ولي أمر طالب - الجيزة",
-    avatar: "https://api.dicebear.com/7.x/initials/svg?seed=Ma&backgroundColor=10B981",
-    rating: 5,
-    text: "كأب، كنت قلقان من تعليم ابني أونلاين. لكن بكالوريا بيه قدمت تجربة احترافية وموثوقة. الشهادات المعتمدة والدعم الفني الممتاز جعلني مطمئن. شكراً لكم على هذا المجهود الرائع.",
-  },
-];
+interface LatestReview {
+  id: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  userName: string;
+  userAvatar?: string;
+  courseTitle: string;
+}
+
+interface PlatformStats {
+  students: number;
+  teachers: number;
+  courses: number;
+  lessons: number;
+  enrollments: number;
+  averageRating: number;
+  reviewsCount: number;
+}
 
 export function LandingPage() {
   const navigate = useRouterStore((s) => s.navigate);
+  const { subjects: catalogSubjects } = useCatalog();
   const [loading, setLoading] = useState(true);
+  const [stats, setStats] = useState<PlatformStats | null>(null);
+  const [featuredCourses, setFeaturedCourses] = useState<Course[]>([]);
+  const [topTeachers, setTopTeachers] = useState<Teacher[]>([]);
+  const [latestReviews, setLatestReviews] = useState<LatestReview[]>([]);
 
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 500);
-    return () => clearTimeout(t);
+    let alive = true;
+
+    async function load() {
+      const [statsRes, coursesRes, teachersRes, reviewsRes] = await Promise.allSettled([
+        fetch("/api/stats").then((r) => r.json()),
+        listPublicCourses({ sort: "popular", limit: "6" }),
+        fetch("/api/teachers?limit=4").then((r) => r.json()),
+        fetch("/api/reviews/latest?limit=3").then((r) => r.json()),
+      ]);
+
+      if (!alive) return;
+
+      if (statsRes.status === "fulfilled" && statsRes.value) setStats(statsRes.value);
+      if (coursesRes.status === "fulfilled" && coursesRes.value?.data?.courses) {
+        setFeaturedCourses(coursesRes.value.data.courses.map(adaptDbCourse));
+      }
+      if (teachersRes.status === "fulfilled" && teachersRes.value?.teachers) {
+        setTopTeachers(
+          teachersRes.value.teachers.map(
+            (t: Record<string, unknown>): Teacher => ({
+              id: String(t.id),
+              userId: "",
+              email: "",
+              name: String(t.name ?? "مدرس"),
+              title: String(t.title ?? "مدرس"),
+              bio: String(t.bio ?? ""),
+              specialization: String(t.specialization ?? ""),
+              yearsExperience: Number(t.yearsExperience ?? 0),
+              education: String(t.education ?? ""),
+              verified: true,
+              approved: true,
+              rating: Number(t.rating ?? 0),
+              totalStudents: Number(t.totalStudents ?? 0),
+              totalCourses: Number(t.totalCourses ?? 0),
+              totalRevenue: 0,
+              avatarUrl: (t.avatarUrl as string) ?? undefined,
+            }),
+          ),
+        );
+      }
+      if (reviewsRes.status === "fulfilled" && reviewsRes.value?.reviews) {
+        setLatestReviews(reviewsRes.value.reviews);
+      }
+      setLoading(false);
+    }
+
+    load();
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  const featuredCourses = COURSES.filter((c) => c.isFeatured).slice(0, 6);
-  const topTeachers = TEACHERS.slice(0, 4);
+  // المواد الفعلية من قاعدة البيانات
+  const subjects: Subject[] = catalogSubjects.map((s) => ({
+    id: s.id,
+    name: s.name,
+    nameEn: s.name_en ?? undefined,
+    icon: s.icon ?? "BookOpen",
+    color: s.color ?? "#1A5F7A",
+    sortOrder: 0,
+    coursesCount: Number(s.course_count ?? 0),
+  }));
+
+  const hasCourses = featuredCourses.length > 0;
+  const hasTeachers = topTeachers.length > 0;
 
   return (
     <div className="flex flex-col">
@@ -198,7 +255,7 @@ export function LandingPage() {
                 <span className="text-brand-gradient"> تفوق بثقة.</span>
               </h2>
               <p className="mx-auto mb-8 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base md:text-lg">
-                منصة بكالوريا بيه توفر لك أفضل الكورسات التعليمية لطلاب الثانوية العامة في مصر. فيديوهات محمية بتقنية تشفير HLS، خاصية توفير الباقة لتقليل استهلاك الإنترنت، ومدرسون معتمدون بخبرات طويلة. تعلم في أي وقت ومن أي مكان بأسعار تناسب كل الطلاب.
+                منصة بكالوريا بيه توفر لك أفضل الكورسات التعليمية لطلاب الثانوية العامة في مصر. فيديوهات محمية بتقنية تشفير HLS، خاصية توفير الباقة لتقليل استهلاك الإنترنت، ومدرسون معتمدون. تعلم في أي وقت ومن أي مكان بأسعار تناسب كل الطلاب.
               </p>
             </div>
 
@@ -231,11 +288,11 @@ export function LandingPage() {
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                أكثر من 500 كورس
+                فيديوهات محمية بعلامة مائية
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                دعم مصري 24/7
+                تقييمات فعلية من الطلاب
               </div>
             </div>
 
@@ -251,7 +308,7 @@ export function LandingPage() {
               </Badge>
               <Badge variant="secondary" className="gap-1 bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400">
                 <Award className="h-3 w-3" />
-                شهادات معتمدة
+                شهادات إتمام
               </Badge>
               <Badge variant="secondary" className="gap-1 bg-accent/10 text-accent">
                 <Users className="h-3 w-3" />
@@ -269,15 +326,21 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* STATS BAR */}
+      {/* STATS BAR — أرقام فعلية من قاعدة البيانات */}
       <section className="border-y bg-card">
         <div className="container mx-auto px-4">
           <div className="grid grid-cols-2 gap-4 py-8 md:grid-cols-4">
             {[
-              { icon: Users, label: "طالب نشط", value: formatNumber(PLATFORM_STATS.totalStudents), suffix: "+", color: "#1A5F7A" },
-              { icon: BookOpen, label: "كورس متاح", value: formatNumber(PLATFORM_STATS.totalCourses), suffix: "+", color: "#D62828" },
-              { icon: GraduationCap, label: "مدرس معتمد", value: PLATFORM_STATS.totalTeachers, suffix: "+", color: "#10B981" },
-              { icon: Star, label: "متوسط التقييم", value: PLATFORM_STATS.averageRating, suffix: "/5", color: "#FFD700" },
+              { icon: Users, label: "طالب مسجل", value: formatNumber(stats?.students ?? 0), suffix: "", color: "#1A5F7A" },
+              { icon: BookOpen, label: "كورس منشور", value: formatNumber(stats?.courses ?? 0), suffix: "", color: "#D62828" },
+              { icon: GraduationCap, label: "مدرس معتمد", value: formatNumber(stats?.teachers ?? 0), suffix: "", color: "#10B981" },
+              {
+                icon: Star,
+                label: stats && stats.reviewsCount > 0 ? `متوسط التقييم (${stats.reviewsCount} تقييم)` : "متوسط التقييم",
+                value: stats && stats.reviewsCount > 0 ? String(stats.averageRating) : "—",
+                suffix: stats && stats.reviewsCount > 0 ? "/5" : "",
+                color: "#B8860B",
+              },
             ].map((stat, idx) => (
               <div
                 key={stat.label}
@@ -310,27 +373,40 @@ export function LandingPage() {
             viewAllTarget="courses"
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-8">
-            {SUBJECTS.map((subject) => (
+            {subjects.map((subject) => (
               <SubjectCard key={subject.id} subject={subject} />
             ))}
           </div>
         </div>
       </section>
 
-      {/* FEATURED COURSES */}
+      {/* FEATURED COURSES — كورسات فعلية من قاعدة البيانات */}
       <section className="bg-muted/30 py-12 md:py-16">
         <div className="container mx-auto px-4">
           <SectionHeading
             title="كورسات مميزة"
-            subtitle="أفضل الكورسات المختارة بعناية لطلاب الثانوية العامة"
+            subtitle="أحدث الكورسات المنشورة على المنصة من المدرسين المعتمدين"
             viewAllTarget="courses"
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {loading
               ? Array.from({ length: 6 }).map((_, i) => <CourseCardSkeleton key={i} />)
-              : featuredCourses.map((course) => (
-                  <CourseCard key={course.id} course={course} />
-                ))}
+              : hasCourses
+                ? featuredCourses.map((course) => (
+                    <CourseCard key={course.id} course={course} />
+                  ))
+                : (
+                  <div className="col-span-full rounded-2xl border border-dashed bg-card p-10 text-center">
+                    <BookOpen className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
+                    <h3 className="mb-2 text-lg font-bold text-foreground">لا توجد كورسات منشورة بعد</h3>
+                    <p className="mx-auto mb-4 max-w-md text-sm text-muted-foreground">
+                      المنصة في بدايتها — الكورسات ستظهر هنا فور نشرها من المدرسين المعتمدين. أنت مدرس؟ انضم الآن وانشر كورسك الأول.
+                    </p>
+                    <Button className="bg-brand-gradient" onClick={() => navigate("register", { role: "TEACHER" })}>
+                      انضم كمدرس
+                    </Button>
+                  </div>
+                )}
           </div>
         </div>
       </section>
@@ -437,7 +513,7 @@ export function LandingPage() {
                     </div>
                   </div>
                   <p className="text-center text-xs text-muted-foreground">
-                    *الأرقام تقديرية لدرس مدته 27 دقيقة
+                    *أرقام تقديرية توضيحية لدرس مدته 27 دقيقة
                   </p>
                 </CardContent>
               </Card>
@@ -472,61 +548,72 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* TOP TEACHERS */}
+      {/* TOP TEACHERS — مدرسون فعليون من قاعدة البيانات */}
       <section className="bg-muted/30 py-12 md:py-16">
         <div className="container mx-auto px-4">
           <SectionHeading
             title="نخبة المدرسين"
-            subtitle="تعلم على يد أفضل المدرسين في مصر"
+            subtitle="مدرسون معتمدون من إدارة المنصة — تقييماتهم من مراجعات الطلاب الفعلية"
             viewAllTarget="courses"
             viewAllParams={{ view: "teachers" }}
           />
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            {topTeachers.map((teacher) => (
-              <TeacherCard key={teacher.id} teacher={teacher} />
-            ))}
+            {hasTeachers
+              ? topTeachers.map((teacher) => (
+                  <TeacherCard key={teacher.id} teacher={teacher} />
+                ))
+              : (
+                <div className="col-span-full rounded-2xl border border-dashed bg-card p-8 text-center text-sm text-muted-foreground">
+                  سيظهر المدرسون المعتمدون هنا بعد انضمامهم إلى المنصة.
+                </div>
+              )}
           </div>
         </div>
       </section>
 
-      {/* TESTIMONIALS */}
-      <section className="py-12 md:py-20">
-        <div className="container mx-auto px-4">
-          <div className="mb-10 text-center">
-            <Badge className="mb-3 bg-brand-gradient-soft text-primary">آراء طلابنا</Badge>
-            <h2 className="mb-3 text-2xl font-bold text-foreground sm:text-3xl md:text-4xl">
-              قصص نجاح حقيقية من طلابنا
-            </h2>
-            <p className="mx-auto max-w-2xl text-sm text-muted-foreground sm:text-base">
-              أكثر من 12,000 طالب مصري اختاروا بكالوريا بيه لرحلتهم التعليمية. اقرأ تجاربهم وكيف ساعدتهم المنصة على التفوق.
-            </p>
-          </div>
+      {/* REAL REVIEWS — تقييمات فعلية من الطلاب (تظهر فقط عند وجود مراجعات) */}
+      {latestReviews.length > 0 && (
+        <section className="py-12 md:py-20">
+          <div className="container mx-auto px-4">
+            <div className="mb-10 text-center">
+              <Badge className="mb-3 bg-brand-gradient-soft text-primary">آراء طلابنا</Badge>
+              <h2 className="mb-3 text-2xl font-bold text-foreground sm:text-3xl md:text-4xl">
+                تقييمات حقيقية من طلاب مسجلين
+              </h2>
+              <p className="mx-auto max-w-2xl text-sm text-muted-foreground sm:text-base">
+                كل تقييم هنا كتبه طالب مسجل فعلاً في الكورس بعد مشاهدة الدروس — بدون أي مراجعات مزيفة.
+              </p>
+            </div>
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-            {TESTIMONIALS.map((t) => (
-              <Card key={t.name} className="card-hover relative">
-                <CardContent className="p-6">
-                  <Quote className="absolute left-4 top-4 h-8 w-8 text-primary/20" />
-                  <div className="mb-4 flex items-center gap-3">
-                    { }
-                    <img src={t.avatar} alt={t.name} className="h-12 w-12 rounded-full" />
-                    <div>
-                      <div className="font-bold text-foreground">{t.name}</div>
-                      <div className="text-xs text-muted-foreground">{t.role}</div>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+              {latestReviews.map((r) => (
+                <Card key={r.id} className="card-hover relative">
+                  <CardContent className="p-6">
+                    <Quote className="absolute left-4 top-4 h-8 w-8 text-primary/20" />
+                    <div className="mb-4 flex items-center gap-3">
+                      <img
+                        src={r.userAvatar ?? `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(r.userName)}`}
+                        alt={r.userName}
+                        className="h-12 w-12 rounded-full"
+                      />
+                      <div>
+                        <div className="font-bold text-foreground">{r.userName}</div>
+                        <div className="text-xs text-muted-foreground">{r.courseTitle}</div>
+                      </div>
                     </div>
-                  </div>
-                  <div className="mb-3 flex gap-0.5">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                      <Star key={i} className={`h-4 w-4 ${i < t.rating ? "fill-amber-400 text-amber-400" : "text-muted"}`} />
-                    ))}
-                  </div>
-                  <p className="text-sm leading-relaxed text-foreground">{t.text}</p>
-                </CardContent>
-              </Card>
-            ))}
+                    <div className="mb-3 flex gap-0.5">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <Star key={i} className={`h-4 w-4 ${i < r.rating ? "fill-amber-400 text-amber-400" : "text-muted"}`} />
+                      ))}
+                    </div>
+                    <p className="text-sm leading-relaxed text-foreground">{r.comment}</p>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* CTA */}
       <section className="py-12 md:py-16">
@@ -544,7 +631,7 @@ export function LandingPage() {
                 جاهز لبدء رحلتك نحو التفوق؟
               </h2>
               <p className="mx-auto mb-8 max-w-2xl text-sm text-primary-foreground/90 sm:text-base">
-                انضم لأكثر من 12,000 طالب مصري اختاروا بكالوريا بيه. سجل مجاناً اليوم واحصل على أول درس تجريبي بلا مقابل.
+                سجل مجاناً اليوم، تصفح الكورسات، وابدأ التعلم مع أول درس. انضم لطلاب الثانوية العامة الذين يتعلمون معنا الآن.
               </p>
               <div className="flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Button
@@ -559,7 +646,7 @@ export function LandingPage() {
                 <Button
                   size="lg"
                   variant="outline"
-                  className="w-full border-white/40 bg-transparent text-primary-foreground hover:bg-white/10 hover:text-primary-foreground sm:w-auto"
+                  className="w-full border-white/40 bg-transparent text-white hover:bg-white/10 hover:text-white sm:w-auto"
                   onClick={() => navigate("courses")}
                 >
                   تصفح الكورسات

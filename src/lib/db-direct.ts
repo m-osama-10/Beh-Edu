@@ -1,18 +1,10 @@
 /**
- * Direct PostgreSQL client for server-side DB operations.
- *
- * WHY: We use this instead of Supabase service_role because:
- * 1. The service_role key requires Supabase Dashboard access to retrieve
- * 2. Direct pg connection bypasses RLS, giving us full admin access
- * 3. Works in any environment (Vercel, local, etc.) with just the DB URL
- *
- * SECURITY: This module is server-only. Never import in client components.
- * All routes that use this must verify authentication via session cookie
- * BEFORE calling these functions.
+ * Direct PostgreSQL client for server-side DB operations (Neon / any PostgreSQL).
+ * Server-only: never import in client components. All routes using this must
+ * verify authentication via session cookie BEFORE touching the database.
  */
 import { Pool } from "pg";
 import type { QueryResult, QueryResultRow } from "pg";
-import { lookup as dnsLookup } from "dns/promises";
 
 const DATABASE_URL = process.env.DATABASE_URL || process.env.DIRECT_URL!;
 if (!DATABASE_URL) {
@@ -27,21 +19,8 @@ const DB_USER = dbUrl.username;
 const DB_PASSWORD = decodeURIComponent(dbUrl.password);
 const DB_NAME = dbUrl.pathname.slice(1) || "postgres";
 
-// Cache the resolved IPv4 address to avoid repeated DNS lookups
-let _resolvedHost: string | null = null;
-
-async function resolveHost(): Promise<string> {
-  if (_resolvedHost) return _resolvedHost;
-  try {
-    // Use dns.promises.lookup with family:4 to force IPv4
-    const result = await dnsLookup(DB_HOST, { family: 4 });
-    _resolvedHost = result.address;
-    return _resolvedHost;
-  } catch {
-    // Fallback to the original hostname (let pg handle it)
-    return DB_HOST;
-  }
-}
+// مزودات مثل Neon تعتمد على SNI (اسم المضيف) لتوجيه الاتصالات —
+// لذلك نستخدم اسم المضيف كما هو ولا نستبدله بعنوان IP.
 
 // Connection pool — supports concurrent queries safely
 let _pool: Pool | null = null;
@@ -49,20 +28,15 @@ let _pool: Pool | null = null;
 async function getClient(): Promise<Pool> {
   if (_pool) return _pool;
 
-  // Resolve host to IPv4 to avoid IPv6 connection issues
-  const host = await resolveHost();
-
-  // Local databases (embedded postgres) don't support SSL;
-  // remote hosts (Supabase etc.) require it.
   const isLocal =
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host.startsWith("192.168.") ||
-    host.startsWith("10.");
+    DB_HOST === "localhost" ||
+    DB_HOST === "127.0.0.1" ||
+    DB_HOST === "::1" ||
+    DB_HOST.startsWith("192.168.") ||
+    DB_HOST.startsWith("10.");
 
   _pool = new Pool({
-    host,
+    host: DB_HOST,
     port: DB_PORT,
     user: DB_USER,
     password: DB_PASSWORD,
@@ -156,11 +130,15 @@ export async function updateOne<T extends QueryResultRow = QueryResultRow>(
   where: string,
   whereParams: unknown[] = [],
 ): Promise<T | null> {
+  const dataCount = Object.keys(data).length;
+  // إعادة ترقيم باراميترات شرط WHERE لتجنب التعارض مع باراميترات البيانات
+  // (المستدعون يكتبون where="id = $1" ونحن نحوّله إلى $N+1 تلقائياً)
+  const shiftedWhere = where.replace(/\$(\d+)/g, (_, n) => `$${Number(n) + dataCount}`);
   const setClause = Object.keys(data)
     .map((k, i) => `${k} = $${i + 1}`)
     .join(", ");
   const values = [...Object.values(data), ...whereParams];
-  const sql = `UPDATE ${table} SET ${setClause}, updated_at = NOW() WHERE ${where} RETURNING *`;
+  const sql = `UPDATE ${table} SET ${setClause}, updated_at = NOW() WHERE ${shiftedWhere} RETURNING *`;
   const result = await query<T>(sql, values);
   return result.rows[0] ?? null;
 }

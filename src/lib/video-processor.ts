@@ -288,8 +288,8 @@ export async function getSignedHlsPlaylistUrl(lessonId: string): Promise<string>
  */
 export async function getEncryptionKey(lessonId: string): Promise<Buffer> {
   // In production, fetch from R2 or a secure secret store
-  const { getSignedDownloadUrl } = await import("@/lib/r2");
-  const url = await getSignedDownloadUrl(`videos/hls/${lessonId}/enc.key`);
+  const { getPresignedDownloadUrl } = await import("@/lib/r2");
+  const url = await getPresignedDownloadUrl(`videos/hls/${lessonId}/enc.key`);
   const response = await fetch(url);
   return Buffer.from(await response.arrayBuffer());
 }

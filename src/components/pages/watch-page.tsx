@@ -34,7 +34,7 @@ import {
   Loader2,
   VideoOff,
 } from "lucide-react";
-import { formatDuration } from "@/data/mock-data";
+import { formatDuration } from "@/data/formatters";
 import { toast } from "sonner";
 import {
   getCourse,

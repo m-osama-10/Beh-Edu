@@ -35,10 +35,10 @@ import {
   Star,
   X,
 } from "lucide-react";
-import { TEACHERS, formatPrice } from "@/data/mock-data";
+import { formatPrice } from "@/data/formatters";
 import { listPublicCourses } from "@/lib/teacher-api";
 import { adaptDbCourse } from "@/lib/course-adapter";
-import type { Course, Subject, Grade } from "@/types";
+import type { Course, Subject, Grade, Teacher } from "@/types";
 
 type SortOption = "newest" | "rating" | "price-low" | "popular";
 
@@ -66,15 +66,17 @@ export function CoursesPage() {
   const [allCourses, setAllCourses] = useState<Course[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [grades, setGrades] = useState<Grade[]>([]);
+  const [teachersList, setTeachersList] = useState<Teacher[]>([]);
 
-  // Load real catalog + published courses from the API
+  // Load real catalog + published courses + approved teachers from the API
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [catalogRes, coursesRes] = await Promise.all([
+        const [catalogRes, coursesRes, teachersRes] = await Promise.all([
           fetch("/api/catalog").then((r) => r.json()).catch(() => null),
           listPublicCourses({ limit: "100" }),
+          fetch("/api/teachers?limit=50").then((r) => r.json()).catch(() => null),
         ]);
         if (cancelled) return;
         if (catalogRes?.subjects) {
@@ -83,6 +85,30 @@ export function CoursesPage() {
         }
         if (coursesRes.data?.courses) {
           setAllCourses((coursesRes.data.courses as unknown[]).map((c) => adaptDbCourse(c as Record<string, unknown>)));
+        }
+        if (teachersRes?.teachers) {
+          setTeachersList(
+            teachersRes.teachers.map(
+              (t: Record<string, unknown>): Teacher => ({
+                id: String(t.id),
+                userId: "",
+                email: "",
+                name: String(t.name ?? "مدرس"),
+                title: String(t.title ?? "مدرس"),
+                bio: String(t.bio ?? ""),
+                specialization: String(t.specialization ?? ""),
+                yearsExperience: Number(t.yearsExperience ?? 0),
+                education: String(t.education ?? ""),
+                verified: true,
+                approved: true,
+                rating: Number(t.rating ?? 0),
+                totalStudents: Number(t.totalStudents ?? 0),
+                totalCourses: Number(t.totalCourses ?? 0),
+                totalRevenue: 0,
+                avatarUrl: (t.avatarUrl as string) ?? undefined,
+              }),
+            ),
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -155,7 +181,7 @@ export function CoursesPage() {
     }
 
     return results;
-  }, [searchQuery, selectedSubjects, selectedGrade, selectedLevel, priceRange, minRating, sortBy]);
+  }, [allCourses, searchQuery, selectedSubjects, selectedGrade, selectedLevel, priceRange, minRating, sortBy]);
 
   const toggleSubject = (subjectId: string) => {
     setSelectedSubjects((prev) =>
@@ -186,14 +212,19 @@ export function CoursesPage() {
         <div className="mb-8 text-center">
           <h1 className="mb-2 text-2xl font-bold text-foreground sm:text-3xl">مدرسونا المعتمدون</h1>
           <p className="text-sm text-muted-foreground sm:text-base">
-            نخبة من أفضل المدرسين في مصر بخبرات تتجاوز 10 سنوات في تدريس الثانوية العامة
+            مدرسون معتمدون من إدارة المنصة — تقييماتهم وعدد طلابهم من البيانات الفعلية
           </p>
         </div>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {TEACHERS.map((teacher) => (
+          {teachersList.map((teacher) => (
             <TeacherCard key={teacher.id} teacher={teacher} />
           ))}
         </div>
+        {teachersList.length === 0 && (
+          <div className="rounded-2xl border border-dashed bg-card p-10 text-center text-sm text-muted-foreground">
+            سيظهر المدرسون المعتمدون هنا بعد انضمامهم إلى المنصة.
+          </div>
+        )}
       </div>
     );
   }
@@ -281,7 +312,7 @@ export function CoursesPage() {
             min={0}
             max={2000}
             step={50}
-            minStepsBetweenThumbIndex={1}
+            minStepsBetweenThumbs={1}
           />
         </div>
       </div>

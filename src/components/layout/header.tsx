@@ -45,7 +45,6 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import { NOTIFICATIONS } from "@/data/mock-data";
 import { useNotifications } from "@/store/notifications-store";
 import Link from "next/link";
 

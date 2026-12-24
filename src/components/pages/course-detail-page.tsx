@@ -40,9 +40,9 @@ import {
   formatDuration,
   formatNumber,
   formatRelativeTime,
-} from "@/data/mock-data";
+} from "@/data/formatters";
 import { toast } from "sonner";
-import { getCourse, enrollInCourse } from "@/lib/teacher-api";
+import { getCourse, enrollInCourse, checkEnrollment } from "@/lib/teacher-api";
 import { adaptDbCourse } from "@/lib/course-adapter";
 import { Loader2 } from "lucide-react";
 import type { Course } from "@/types";
@@ -72,13 +72,45 @@ export function CourseDetailPage() {
   const isFavorite = useFavoritesStore((s) => (course ? s.isFavorite(course.id) : false));
   const toggleFavorite = useFavoritesStore((s) => s.toggle);
   const isEnrolled = useEnrolledStore((s) => (course ? s.isEnrolled(course.id) : false));
-  const enroll = useEnrolledStore((s) => s.enroll);
+  const markEnrolled = useEnrolledStore((s) => s.enroll);
   const addToCart = useCartStore((s) => s.addToCart);
 
   const [activeTab, setActiveTab] = useState("overview");
   const [enrolling, setEnrolling] = useState(false);
 
-  const reviews = useMemo(() => [], []);
+  // التقييمات الفعلية من قاعدة البيانات
+  const [reviews, setReviews] = useState<
+    Array<{ id: string; rating: number; comment?: string; createdAt: string; userName: string; userAvatar?: string }>
+  >([]);
+  const [myRating, setMyRating] = useState(0);
+  const [myComment, setMyComment] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [courseRatingInfo, setCourseRatingInfo] = useState({ rating: 0, count: 0 });
+
+  // جلب التقييمات + التحقق من التسجيل الفعلي في الكورس
+  useEffect(() => {
+    if (!courseId) return;
+    let cancelled = false;
+
+    fetch(`/api/courses/${courseId}/reviews`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (cancelled) return;
+        setReviews(data.reviews ?? []);
+        setCourseRatingInfo({ rating: data.average ?? 0, count: data.count ?? 0 });
+      })
+      .catch(() => null);
+
+    if (course) {
+      checkEnrollment(courseId).then(({ data }) => {
+        if (!cancelled && data?.enrolled) markEnrolled(courseId);
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, course?.id, markEnrolled]);
 
   if (loading) {
     return (
@@ -132,7 +164,7 @@ export function CourseDetailPage() {
       toast.error(error);
       return;
     }
-    enroll(course.id);
+    markEnrolled(course.id);
     toast.success("تم التسجيل في الكورس بنجاح!");
     const firstLesson = course.sections[0]?.lessons[0];
     if (firstLesson) navigate("watch", { courseId: course.id, lessonId: firstLesson.id });
@@ -148,8 +180,46 @@ export function CourseDetailPage() {
     toast.success(isFavorite ? "تمت الإزالة من المفضلة" : "تمت الإضافة إلى المفضلة");
   };
 
-  const handleShare = () => {
-    toast.success("تم نسخ رابط الكورس");
+  const handleShare = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      toast.success("تم نسخ رابط الكورس");
+    } catch {
+      toast.info("انسخ الرابط من شريط العنوان");
+    }
+  };
+
+  /** إرسال تقييم فعلي — متاح للطلاب المسجلين في الكورس فقط */
+  const submitReview = async () => {
+    if (!user) {
+      navigate("login");
+      return;
+    }
+    if (myRating < 1) {
+      toast.error("اختر تقييماً من 1 إلى 5 نجوم");
+      return;
+    }
+    setSubmittingReview(true);
+    try {
+      const res = await fetch(`/api/courses/${courseId}/reviews`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ rating: myRating, comment: myComment.trim() || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل حفظ التقييم");
+        return;
+      }
+      toast.success(data.updated ? "تم تحديث تقييمك" : "تم إضافة تقييمك — شكراً لك!");
+      setCourseRatingInfo({ rating: data.courseRating ?? 0, count: data.ratingCount ?? 0 });
+      // إعادة جلب المراجعات
+      const fresh = await fetch(`/api/courses/${courseId}/reviews`).then((r) => r.json());
+      setReviews(fresh.reviews ?? []);
+    } finally {
+      setSubmittingReview(false);
+    }
   };
 
   return (
@@ -428,13 +498,15 @@ export function CourseDetailPage() {
               </Card>
             </TabsContent>
 
-            {/* Reviews */}
+            {/* Reviews — تقييمات فعلية من الطلاب المسجلين */}
             <TabsContent value="reviews" className="space-y-6 pt-4">
               <div className="grid gap-6 sm:grid-cols-3">
                 <div className="text-center">
-                  <div className="text-4xl font-extrabold text-foreground">{course.rating}</div>
-                  <RatingStars rating={course.rating} size="md" className="justify-center" />
-                  <p className="mt-1 text-xs text-muted-foreground">{course.ratingCount} تقييم</p>
+                  <div className="text-4xl font-extrabold text-foreground">
+                    {courseRatingInfo.count > 0 ? courseRatingInfo.rating : "—"}
+                  </div>
+                  <RatingStars rating={courseRatingInfo.rating} size="md" className="justify-center" />
+                  <p className="mt-1 text-xs text-muted-foreground">{courseRatingInfo.count} تقييم فعلي</p>
                 </div>
                 <div className="sm:col-span-2 space-y-1">
                   {ratingDistribution.map((item) => (
@@ -455,10 +527,55 @@ export function CourseDetailPage() {
                 </div>
               </div>
 
+              {/* نموذج التقييم — للطلاب المسجلين فقط */}
+              {user?.role === "STUDENT" && (
+                <Card className={isEnrolled ? "" : "opacity-70"}>
+                  <CardContent className="p-4">
+                    <h4 className="mb-3 font-bold text-foreground">
+                      {isEnrolled ? "اكتب تقييمك لهذا الكورس" : "التقييم متاح بعد التسجيل في الكورس"}
+                    </h4>
+                    <div className="mb-3 flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          disabled={!isEnrolled}
+                          onClick={() => setMyRating(star)}
+                          className="transition hover:scale-110 disabled:cursor-not-allowed"
+                          aria-label={`تقييم ${star} من 5`}
+                        >
+                          <Star
+                            className={`h-7 w-7 ${
+                              star <= myRating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40"
+                            }`}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      className="mb-3 w-full rounded-lg border bg-background p-3 text-sm text-foreground outline-none transition focus:border-primary disabled:opacity-50"
+                      rows={3}
+                      placeholder="شاركنا رأيك في الكورس (اختياري)"
+                      value={myComment}
+                      onChange={(e) => setMyComment(e.target.value)}
+                      disabled={!isEnrolled}
+                    />
+                    <Button
+                      className="bg-brand-gradient"
+                      onClick={submitReview}
+                      disabled={!isEnrolled || submittingReview || myRating < 1}
+                    >
+                      {submittingReview && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
+                      إرسال التقييم
+                    </Button>
+                  </CardContent>
+                </Card>
+              )}
+
               <div className="space-y-4">
                 {reviews.length === 0 ? (
                   <p className="text-center text-sm text-muted-foreground py-8">
-                    لا توجد تقييمات بعد. كن أول من يقيّم هذا الكورس!
+                    لا توجد تقييمات بعد — التقييمات هنا تأتي فقط من طلاب مسجلين فعلاً في الكورس
                   </p>
                 ) : (
                   reviews.map((review) => (
@@ -466,11 +583,11 @@ export function CourseDetailPage() {
                       <CardContent className="p-4">
                         <div className="mb-2 flex items-center gap-3">
                           <Avatar className="h-9 w-9">
-                            <AvatarImage src={review.user.avatarUrl} alt={review.user.name} />
-                            <AvatarFallback>{review.user.name.slice(0, 2)}</AvatarFallback>
+                            <AvatarImage src={review.userAvatar} alt={review.userName} />
+                            <AvatarFallback>{review.userName.slice(0, 2)}</AvatarFallback>
                           </Avatar>
                           <div className="flex-1">
-                            <div className="text-sm font-bold text-foreground">{review.user.name}</div>
+                            <div className="text-sm font-bold text-foreground">{review.userName}</div>
                             <div className="text-xs text-muted-foreground">
                               {formatRelativeTime(review.createdAt)}
                             </div>

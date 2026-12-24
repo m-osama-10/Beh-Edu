@@ -1,46 +1,74 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouterStore } from "@/store/router-store";
 import { useAuthStore } from "@/store/auth-store";
-import { CERTIFICATES, formatRelativeTime } from "@/data/mock-data";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/shared/empty-state";
-import { Award, Download, Calendar, User, BookOpen } from "lucide-react";
+import { Award, Download, Calendar, User, BookOpen, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+
+interface CertificateItem {
+  id: string;
+  certificateNumber: string;
+  finalScore: number;
+  issuedAt: string;
+  courseTitle: string;
+  courseSlug: string;
+  teacherName: string;
+  studentName: string;
+}
 
 export function CertificatesPage() {
   const navigate = useRouterStore((s) => s.navigate);
-  const { user } = useAuthStore();
+  const { user, isHydrated } = useAuthStore();
+  const [certs, setCerts] = useState<CertificateItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  if (!user) {
-    navigate("login");
-    return null;
+  useEffect(() => {
+    if (!isHydrated) return;
+    if (!user) {
+      navigate("login");
+      return;
+    }
+    fetch("/api/certificates", { credentials: "include" })
+      .then((r) => r.json())
+      .then((data) => {
+        setCerts(data.certificates ?? []);
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
+  }, [isHydrated, user, navigate]);
+
+  if (!isHydrated || loading) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
   }
-
-  const userCerts = CERTIFICATES.filter((c) => c.userId === "u-student-1");
 
   return (
     <div className="container mx-auto px-4 py-6 md:py-8">
       <div className="mb-6">
-        <h1 className="mb-2 text-2xl font-bold text-foreground sm:text-3xl">شهاداتي ({userCerts.length})</h1>
+        <h1 className="mb-2 text-2xl font-bold text-foreground sm:text-3xl">شهاداتي ({certs.length})</h1>
         <p className="text-sm text-muted-foreground">
-          الشهادات المعتمدة التي حصلت عليها عند إتمام الكورسات بنجاح
+          الشهادات التي حصلت عليها عند إتمام الكورسات بنجاح
         </p>
       </div>
 
-      {userCerts.length === 0 ? (
+      {certs.length === 0 ? (
         <EmptyState
           icon={Award}
           title="لا توجد شهادات بعد"
-          description="أكمل كورساً بنجاح للحصول على شهادة معتمدة. ستظهر جميع شهاداتك هنا بمجرد حصولك عليها. الشهادات قابلة للتحميل ومشاركتها مع المؤسسات التعليمية وأولياء الأمور."
+          description="أكمل كورساً بنجاح للحصول على شهادة إتمام. ستظهر جميع شهاداتك هنا بمجرد حصولك عليها. الشهادات قابلة للتحميل ومشاركتها مع المؤسسات التعليمية وأولياء الأمور."
           actionLabel="تصفح الكورسات"
           onAction={() => navigate("courses")}
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {userCerts.map((cert) => (
+          {certs.map((cert) => (
             <Card key={cert.id} className="card-hover overflow-hidden">
               <div className="bg-gold-gradient h-2" />
               <CardContent className="p-6">
@@ -73,7 +101,7 @@ export function CertificatesPage() {
 
                 <div className="mb-4 grid grid-cols-2 gap-3">
                   <div className="rounded-lg bg-muted/50 p-3 text-center">
-                    <div className="text-2xl font-extrabold text-primary">{cert.finalScore}%</div>
+                    <div className="text-2xl font-extrabold text-primary">{Math.round(cert.finalScore)}%</div>
                     <div className="text-[10px] text-muted-foreground">النتيجة النهائية</div>
                   </div>
                   <div className="rounded-lg bg-muted/50 p-3 text-center">
@@ -82,7 +110,7 @@ export function CertificatesPage() {
                   </div>
                 </div>
 
-                <Button className="w-full bg-brand-gradient" onClick={() => toast.success("جاري تحميل الشهادة...")}>
+                <Button className="w-full bg-brand-gradient" onClick={() => toast.info("تحميل الشهادة قريباً — ستحصل عليها بصيغة PDF")}>
                   <Download className="ms-1 h-4 w-4" />
                   تحميل الشهادة (PDF)
                 </Button>

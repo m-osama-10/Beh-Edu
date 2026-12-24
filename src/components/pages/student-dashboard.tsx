@@ -3,11 +3,11 @@
 import { useState, useEffect } from "react";
 import { useRouterStore } from "@/store/router-store";
 import { useAuthStore } from "@/store/auth-store";
-import { useSettingsStore, useFavoritesStore, useEnrolledStore, useWatchProgressStore } from "@/store/app-stores";
+import { useSettingsStore, useWatchProgressStore } from "@/store/app-stores";
 import { useNotifications } from "@/store/notifications-store";
 import { CourseCard } from "@/components/shared/course-card";
 import { EmptyState } from "@/components/shared/empty-state";
-import { CERTIFICATES, formatPrice, formatRelativeTime, formatDuration } from "@/data/mock-data";
+import { formatPrice, formatRelativeTime, formatDuration } from "@/data/formatters";
 import { listStudentCourses, listPublicCourses } from "@/lib/teacher-api";
 import { adaptDbCourse } from "@/lib/course-adapter";
 import type { Course } from "@/types";
@@ -55,15 +55,25 @@ export function StudentDashboard() {
   const navigate = useRouterStore((s) => s.navigate);
   const { user, isHydrated } = useAuthStore();
   const { dataSaverMode, toggleDataSaver } = useSettingsStore();
-  const favorites = useFavoritesStore((s) => s.favorites);
-  const enrolled = useEnrolledStore((s) => s.enrolled);
   const progress = useWatchProgressStore((s) => s.progress);
   const { notifications, markAsRead, markAllAsRead } = useNotifications();
+
+  // حقول الملف الشخصي وحالة الحفظ الفعلي
+  const [profileName, setProfileName] = useState("");
+  const [profilePhone, setProfilePhone] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const [activeTab, setActiveTab] = useState("overview");
   const [myCourses, setMyCourses] = useState<Course[]>([]);
   const [publicCourses, setPublicCourses] = useState<Course[]>([]);
   const [loadingData, setLoadingData] = useState(true);
+  const [favoriteCourses, setFavoriteCourses] = useState<Course[]>([]);
+  const [userCertificates, setUserCertificates] = useState<
+    Array<{ id: string; courseTitle: string; teacherName: string; issuedAt: string; finalScore: number; certificateNumber: string }>
+  >([]);
 
   // Wait for auth hydration
   useEffect(() => {
@@ -78,22 +88,40 @@ export function StudentDashboard() {
     }
   }, [isHydrated, user, navigate]);
 
-  // Load real courses from the API (enrolled + recommendations)
+  useEffect(() => {
+    if (user) {
+      setProfileName(user.name);
+      setProfilePhone(user.phone ?? "");
+    }
+  }, [user]);
+
+  // Load real data from the API (enrolled + recommendations + favorites + certificates)
   useEffect(() => {
     if (!isHydrated || !user) return;
     let cancelled = false;
     setLoadingData(true);
     (async () => {
       try {
-        const [studentRes, publicRes] = await Promise.all([
+        const [studentRes, publicRes, favRes, certRes] = await Promise.allSettled([
           user.role === "STUDENT" ? listStudentCourses() : Promise.resolve({ data: { courses: [] } } as never),
           listPublicCourses({ limit: "8" }),
+          fetch("/api/favorites", { credentials: "include" }).then((r) => r.json()),
+          fetch("/api/certificates", { credentials: "include" }).then((r) => r.json()),
         ]);
         if (cancelled) return;
-        const enrolledRaw = (studentRes as { data?: { courses?: unknown[] } })?.data?.courses ?? [];
+        const enrolledRaw =
+          studentRes.status === "fulfilled"
+            ? ((studentRes.value as { data?: { courses?: unknown[] } })?.data?.courses ?? [])
+            : [];
         setMyCourses(enrolledRaw.map((c) => adaptDbCourse(c as Record<string, unknown>)));
-        const publicRaw = publicRes?.data?.courses ?? [];
+        const publicRaw = publicRes.status === "fulfilled" ? (publicRes.value?.data?.courses ?? []) : [];
         setPublicCourses(publicRaw.map((c) => adaptDbCourse(c as Record<string, unknown>)));
+        if (favRes.status === "fulfilled" && favRes.value?.courses) {
+          setFavoriteCourses(favRes.value.courses.map(adaptDbCourse));
+        }
+        if (certRes.status === "fulfilled" && certRes.value?.certificates) {
+          setUserCertificates(certRes.value.certificates);
+        }
       } finally {
         if (!cancelled) setLoadingData(false);
       }
@@ -119,10 +147,8 @@ export function StudentDashboard() {
   }
 
   const enrolledCourses = myCourses;
-  const favoriteCourses = publicCourses.filter((c) => favorites.has(c.id));
-  const userCertificates = CERTIFICATES.filter((c) => c.userId === user?.id || c.userId === "u-student-1");
 
-  const totalWatchTime = Object.values(progress).reduce((sum, p) => sum + p.watchedSeconds ?? 0, 0);
+  const totalWatchTime = Object.values(progress).reduce((sum, p) => sum + (p.position || 0), 0);
   const completedLessons = Object.values(progress).filter((p) => p.completed).length;
   const totalDataConsumed = Object.values(progress).reduce((sum, p) => sum + p.watchedMB, 0);
 
@@ -140,6 +166,60 @@ export function StudentDashboard() {
   const recommendedCourses = publicCourses
     .filter((c) => !myCourses.some((mc) => mc.id === c.id))
     .slice(0, 4);
+
+  /** حفظ الملف الشخصي فعلياً في قاعدة البيانات */
+  async function saveProfile() {
+    if (!profileName.trim()) {
+      toast.error("الاسم مطلوب");
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const res = await fetch("/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ name: profileName.trim(), phone: profilePhone.trim() || null }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل الحفظ");
+        return;
+      }
+      toast.success("تم حفظ التغييرات بنجاح");
+      // تحديث حالة المستخدم محلياً
+      useAuthStore.setState((s) => (s.user ? { user: { ...s.user, name: data.user.name, phone: data.user.phone } } : s));
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  /** تغيير كلمة المرور فعلياً */
+  async function changePassword() {
+    if (newPassword.length < 6) {
+      toast.error("كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل");
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "فشل تغيير كلمة المرور");
+        return;
+      }
+      toast.success("تم تغيير كلمة المرور بنجاح");
+      setCurrentPassword("");
+      setNewPassword("");
+    } finally {
+      setSavingPassword(false);
+    }
+  }
 
   return (
     <div className="container mx-auto px-4 py-6 md:py-8">
@@ -469,7 +549,7 @@ export function StudentDashboard() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => toast.success("جاري تحميل الشهادة...")}
+                            onClick={() => toast.info("تحميل الشهادة قريباً — ستحصل عليها بصيغة PDF")}
                           >
                             <Download className="ms-1 h-4 w-4" />
                             تحميل
@@ -540,29 +620,27 @@ export function StudentDashboard() {
                         {user.name.slice(0, 2)}
                       </AvatarFallback>
                     </Avatar>
-                    <Button variant="outline" size="sm" onClick={() => toast.info("تغيير الصورة غير متاح في النسخة التجريبية")}>
-                      تغيير الصورة
-                    </Button>
+                    <div>
+                      <div className="font-bold text-foreground">{user.name}</div>
+                      <div className="text-xs text-muted-foreground" dir="ltr">{user.email}</div>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-2">
-                      <Label>الاسم الكامل</Label>
-                      <Input defaultValue={user.name} />
+                      <Label htmlFor="profile-name">الاسم الكامل</Label>
+                      <Input id="profile-name" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
                     </div>
                     <div className="space-y-2">
                       <Label>البريد الإلكتروني</Label>
-                      <Input defaultValue={user.email} dir="ltr" />
+                      <Input value={user.email} disabled dir="ltr" />
                     </div>
                     <div className="space-y-2">
-                      <Label>رقم الهاتف</Label>
-                      <Input placeholder="0100 123 4567" dir="ltr" />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>المدينة</Label>
-                      <Input placeholder="القاهرة" />
+                      <Label htmlFor="profile-phone">رقم الهاتف</Label>
+                      <Input id="profile-phone" value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} placeholder="01xxxxxxxxx" dir="ltr" />
                     </div>
                   </div>
-                  <Button className="bg-brand-gradient" onClick={() => toast.success("تم حفظ التغييرات")}>
+                  <Button className="bg-brand-gradient" onClick={saveProfile} disabled={savingProfile}>
+                    {savingProfile && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
                     حفظ التغييرات
                   </Button>
                 </CardContent>
@@ -597,7 +675,28 @@ export function StudentDashboard() {
                   <CardTitle className="text-base">الأمان</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  <Button variant="outline" className="w-full sm:w-auto" onClick={() => toast.info("سيتم إرسال رابط التغيير إلى بريدك")}>
+                  <div className="space-y-2">
+                    <Label htmlFor="current-password">كلمة المرور الحالية</Label>
+                    <Input
+                      id="current-password"
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      dir="ltr"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="new-password">كلمة المرور الجديدة</Label>
+                    <Input
+                      id="new-password"
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      dir="ltr"
+                    />
+                  </div>
+                  <Button variant="outline" className="w-full sm:w-auto" onClick={changePassword} disabled={savingPassword || !currentPassword || !newPassword}>
+                    {savingPassword && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
                     تغيير كلمة المرور
                   </Button>
                 </CardContent>

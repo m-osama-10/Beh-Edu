@@ -1,14 +1,44 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouterStore } from "@/store/router-store";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Target, Heart, Shield, Users, BookOpen, Award, ArrowLeft, Mail, Phone, MapPin } from "lucide-react";
-import { PLATFORM_STATS, formatNumber } from "@/data/mock-data";
+import { Target, Heart, Shield, Users, BookOpen, Award, ArrowLeft, Mail, MapPin } from "lucide-react";
+import { formatNumber } from "@/data/formatters";
+
+interface PlatformStats {
+  students: number;
+  teachers: number;
+  courses: number;
+  lessons: number;
+  enrollments: number;
+  averageRating: number;
+  reviewsCount: number;
+}
 
 export function AboutPage() {
   const navigate = useRouterStore((s) => s.navigate);
+  const [stats, setStats] = useState<PlatformStats | null>(null);
+
+  useEffect(() => {
+    fetch("/api/stats")
+      .then((r) => r.json())
+      .then(setStats)
+      .catch(() => setStats(null));
+  }, []);
+
+  const statItems = [
+    { icon: Users, label: "طالب مسجل", value: formatNumber(stats?.students ?? 0) },
+    { icon: BookOpen, label: "كورس منشور", value: formatNumber(stats?.courses ?? 0) },
+    { icon: Award, label: "مدرس معتمد", value: formatNumber(stats?.teachers ?? 0) },
+    {
+      icon: Target,
+      label: "متوسط التقييم",
+      value: stats && stats.reviewsCount > 0 ? `${stats.averageRating}/5` : "—",
+    },
+  ];
 
   return (
     <div className="container mx-auto px-4 py-8 md:py-12">
@@ -23,14 +53,9 @@ export function AboutPage() {
         </p>
       </div>
 
-      {/* Stats */}
+      {/* Stats — أرقام فعلية من قاعدة البيانات */}
       <div className="mb-12 grid grid-cols-2 gap-4 md:grid-cols-4">
-        {[
-          { icon: Users, label: "طالب نشط", value: formatNumber(PLATFORM_STATS.totalStudents) },
-          { icon: BookOpen, label: "كورس متاح", value: formatNumber(PLATFORM_STATS.totalCourses) },
-          { icon: Award, label: "مدرس معتمد", value: PLATFORM_STATS.totalTeachers },
-          { icon: Target, label: "متوسط التقييم", value: PLATFORM_STATS.averageRating },
-        ].map((stat) => (
+        {statItems.map((stat) => (
           <Card key={stat.label}>
             <CardContent className="p-4 text-center">
               <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-brand-gradient-soft text-primary">
@@ -98,7 +123,7 @@ export function AboutPage() {
               من هنا، جاءت فكرة إنشاء منصة تعليمية تدمج بين جودة المحتوى وكفاءة استخدام الإنترنت. صممنا تقنية "توفير الباقة" التي تجبر جودة الفيديو على 480p محسّنة، مما يقلل استهلاك الإنترنت بنسبة تصل إلى 60% مقارنة بالجودة العالية. كما طورنا نظام حماية متكامل للفيديوهات يمنع تحميلها أو مشاركتها، مع علامة مائية تعرض اسم الطالب أثناء المشاهدة لضمان حقوق المدرسين.
             </p>
             <p>
-              اليوم، تضم المنصة أكثر من 50 مدرساً معتمداً من نخبة المدرسين المصريين، يقدمون كورسات في جميع مواد الثانوية العامة. ونحن نعمل باستمرار على تطوير المنصة وإضافة ميزات جديدة تستجيب لاحتياجات الطلاب والمدرسين على حد سواء.
+              المنصة اليوم تضم مدرسين معتمدين يقدمون كورسات في مواد الثانوية العامة، وكل تقييم معروض على المنصة يأتي من مراجعات حقيقية كتبها طلاب مسجلون في الكورسات. ونحن نعمل باستمرار على تطوير المنصة وإضافة ميزات جديدة تستجيب لاحتياجات الطلاب والمدرسين على حد سواء.
             </p>
           </div>
         </CardContent>
@@ -108,20 +133,13 @@ export function AboutPage() {
       <Card>
         <CardContent className="p-6 md:p-8">
           <h2 className="mb-6 text-center text-2xl font-bold text-foreground">تواصل معنا</h2>
-          <div className="grid gap-6 sm:grid-cols-3">
+          <div className="grid gap-6 sm:grid-cols-2">
             <div className="text-center">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
                 <Mail className="h-6 w-6" />
               </div>
               <h3 className="mb-1 font-bold text-foreground">البريد الإلكتروني</h3>
-              <p className="text-sm text-muted-foreground" dir="ltr">info@bakaloriaa-bey.com</p>
-            </div>
-            <div className="text-center">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent">
-                <Phone className="h-6 w-6" />
-              </div>
-              <h3 className="mb-1 font-bold text-foreground">الهاتف</h3>
-              <p className="text-sm text-muted-foreground" dir="ltr">+20 100 123 4567</p>
+              <p className="text-sm text-muted-foreground" dir="ltr">support@bakaloriaa-bey.com</p>
             </div>
             <div className="text-center">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400">

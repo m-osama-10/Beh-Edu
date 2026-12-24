@@ -5,7 +5,7 @@ import type { Teacher } from "@/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Star, Users, BookOpen, BadgeCheck } from "lucide-react";
-import { formatNumber } from "@/data/mock-data";
+import { formatNumber } from "@/data/formatters";
 import { cn } from "@/lib/utils";
 
 interface TeacherCardProps {

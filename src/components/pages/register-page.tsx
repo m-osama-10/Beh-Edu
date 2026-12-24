@@ -12,13 +12,15 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Mail, Lock, Eye, EyeOff, User, Phone, GraduationCap, ArrowLeft, CheckCircle2 } from "lucide-react";
-import { GRADES } from "@/data/mock-data";
+import { useCatalog } from "@/hooks/use-catalog";
 import { toast } from "sonner";
 
 export function RegisterPage() {
   const route = useRouterStore((s) => s.route);
   const navigate = useRouterStore((s) => s.navigate);
   const { register } = useAuthStore();
+  // الصفوف الدراسية الفعلية من قاعدة البيانات
+  const { grades: GRADES } = useCatalog();
   const [role, setRole] = useState<"STUDENT" | "TEACHER">(route.params?.role === "TEACHER" ? "TEACHER" : "STUDENT");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");

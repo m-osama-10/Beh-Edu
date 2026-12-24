@@ -69,8 +69,8 @@ echo "STREAM_TYPE=$STREAM_TYPE URL=$STREAM_URL"
 echo "=== 13. Play video with Range header (seek support) ==="
 curl -s -b $JAR_S -o /dev/null -w "status=%{http_code} size=%{size_download} code=%{http_code}\n" -H "Range: bytes=0-1023" "$BASE$STREAM_URL"
 
-echo "=== 14. Student NOT enrolled gets 403 (protection) ==="
-curl -s -X $BASE/api/video/stream/$LESSON -b /tmp/jar-noauth -o /dev/null -w "no-auth status=%{http_code}\n" "$BASE/api/video/stream/$LESSON"
+echo "=== 14. Anonymous user gets 401 (protection) ==="
+curl -s -o /dev/null -w "no-auth status=%{http_code}\n" "$BASE/api/video/stream/$LESSON"
 
 echo "=== 15. PDF upload + attach ==="
 echo "%PDF-1.4 test content" > /tmp/test-file.pdf
@@ -88,8 +88,15 @@ echo "=== 16. Attachment download URL (student) ==="
 curl -s -b $JAR_S $BASE/api/attachments/$ATT_ID/download | head -c 200; echo
 
 echo "=== 17. Quiz submit (student, demo course) ==="
-QUIZ_LESSON="aedb8576-bb0c-4ec5-9d9a-3c4e55f415de"
-QUIZ_ID=$(curl -s -b $JAR_S $BASE/api/courses/9dfcdb42-caa8-4799-b149-58e63d668964 | python3 -c "
+DEMO_COURSE=$(curl -s "$BASE/api/courses/list?limit=20" | python3 -c "
+import sys,json
+d = json.load(sys.stdin)
+for c in d.get('courses', []):
+    if c.get('title','').startswith('الجر'):
+        print(c['id']); break
+")
+echo "DEMO_COURSE=$DEMO_COURSE"
+QUIZ_ID=$(curl -s -b $JAR_S $BASE/api/courses/$DEMO_COURSE | python3 -c "
 import sys,json
 d = json.load(sys.stdin)
 for s in d['course']['sections']:
@@ -99,7 +106,7 @@ for s in d['course']['sections']:
 " | head -1)
 echo "QUIZ_ID=$QUIZ_ID"
 # Get questions and pick answer #2 for each (correct in seed)
-ANSWERS=$(curl -s -b $JAR_S $BASE/api/courses/9dfcdb42-caa8-4799-b149-58e63d668964 | python3 -c "
+ANSWERS=$(curl -s -b $JAR_S $BASE/api/courses/$DEMO_COURSE | python3 -c "
 import sys,json
 d = json.load(sys.stdin)
 out = {}
@@ -107,8 +114,8 @@ for s in d['course']['sections']:
   for l in s['lessons']:
     for q in l['quizzes']:
       for qq in q['questions']:
-        # correct answer is index 1 in seed
-        ans = qq['answers'][1]['id'] if len(qq['answers']) > 1 else qq['answers'][0]['id']
+        # correct answers are hidden from students — pick the first option
+        ans = qq['answers'][0]['id']
         out[qq['id']] = ans
 print(json.dumps(out))
 ")
@@ -119,7 +126,7 @@ echo "=== 18. Student courses list ==="
 curl -s -b $JAR_S $BASE/api/student/courses | python3 -c "import sys,json; d=json.load(sys.stdin); print('courses:', len(d.get('courses',[])), [c['title'] for c in d.get('courses',[])])"
 
 echo "=== 19. Quiz answers NOT leaked to students ==="
-curl -s -b $JAR_S $BASE/api/courses/9dfcdb42-caa8-4799-b149-58e63d668964 | python3 -c "
+curl -s -b $JAR_S $BASE/api/courses/$DEMO_COURSE | python3 -c "
 import sys,json
 d = json.load(sys.stdin)
 leak = False

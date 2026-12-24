@@ -6,7 +6,7 @@ import { useFavoritesStore, useEnrolledStore, useCartStore } from "@/store/app-s
 import { RatingStars } from "./rating-stars";
 import { Heart, Eye, Users, Clock, BookOpen, Lock, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatPrice, formatDuration, formatNumber } from "@/data/mock-data";
+import { formatPrice, formatDuration, formatNumber } from "@/data/formatters";
 import type { Course } from "@/types";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";

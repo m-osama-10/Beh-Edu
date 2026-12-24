@@ -22,7 +22,7 @@ export async function GET(
     // TODO: Verify session + enrollment
     const key = await getEncryptionKey(lessonId);
 
-    return new NextResponse(key, {
+    return new NextResponse(new Uint8Array(key), {
       status: 200,
       headers: {
         "Content-Type": "application/octet-stream",

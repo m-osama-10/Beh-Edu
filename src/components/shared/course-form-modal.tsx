@@ -23,10 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
-import {
-  SUBJECTS,
-  GRADES,
-} from "@/data/mock-data";
+import { useCatalog } from "@/hooks/use-catalog";
 import { toast } from "sonner";
 import {
   ArrowLeft,
@@ -75,6 +72,10 @@ const STEPS = [
 ];
 
 export function CourseFormModal({ open, onOpenChange }: CourseFormModalProps) {
+  // المواد والصفوف الفعلية من قاعدة البيانات
+  const { subjects: catalogSubjects, grades: catalogGrades } = useCatalog();
+  const SUBJECTS = catalogSubjects.map((s) => ({ id: s.id, name: s.name }));
+  const GRADES = catalogGrades.map((g) => ({ id: g.id, name: g.name }));
   const [step, setStep] = useState(1);
   const [isPublishing, setIsPublishing] = useState(false);
 

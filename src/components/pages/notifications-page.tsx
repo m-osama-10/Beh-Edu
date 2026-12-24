@@ -6,7 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Bell, CheckCheck, BookOpen, Award, CreditCard, Megaphone, CheckCircle2, Info, AlertCircle } from "lucide-react";
-import { formatRelativeTime } from "@/data/mock-data";
+import { formatRelativeTime } from "@/data/formatters";
 
 const TYPE_ICON = {
   INFO: Info,

@@ -2,6 +2,8 @@
 
 import { create } from "zustand";
 import type { User, UserRole } from "@/types";
+import { useFavoritesStore } from "@/store/app-stores";
+import { useNotifications } from "@/store/notifications-store";
 
 interface AuthStore {
   user: User | null;
@@ -43,6 +45,13 @@ function mapUser(u: {
   };
 }
 
+function loadUserData(user: User) {
+  if (user.role === "STUDENT") {
+    useFavoritesStore.getState().load();
+  }
+  useNotifications.getState().load();
+}
+
 export const useAuthStore = create<AuthStore>((set, get) => ({
   user: null,
   isLoading: false,
@@ -53,7 +62,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       const res = await fetch("/api/auth/session");
       const data = await res.json();
       if (data.user) {
-        set({ user: mapUser(data.user), isHydrated: true });
+        const user = mapUser(data.user);
+        set({ user, isHydrated: true });
+        loadUserData(user);
       } else {
         set({ user: null, isHydrated: true });
       }
@@ -75,7 +86,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       if (!res.ok) {
         return { success: false, error: data.error ?? "فشل تسجيل الدخول" };
       }
-      set({ user: mapUser(data.user) });
+      const user = mapUser(data.user);
+      set({ user });
+      loadUserData(user);
       return { success: true, redirectTo: data.redirectTo };
     } catch (err) {
       set({ isLoading: false });
@@ -116,35 +129,18 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       // ignore
     }
     set({ user: null });
+    useFavoritesStore.getState().reset();
+    useNotifications.getState().reset();
   },
 
   loginAs: async (role) => {
-    // Demo quick-login: uses the .test demo accounts
+    // تسجيل دخول سريع بالحسابات الفعلية المخزّنة في قاعدة البيانات
     const email =
       role === "ADMIN"
         ? "admin@bakaloriaa-bey.test"
         : role === "TEACHER"
           ? "teacher@bakaloriaa-bey.test"
           : "student@bakaloriaa-bey.test";
-    return get().login(email, "demo123").then((r) => {
-      if (!r.success) {
-        // Fallback: old mock login if DB doesn't have the user
-        const mockUser: User = {
-          id: `u-${role.toLowerCase()}-demo`,
-          email,
-          name:
-            role === "ADMIN"
-              ? "مدير المنصة"
-              : role === "TEACHER"
-                ? "أ. محمد عبد الله"
-                : "أحمد محمود",
-          role,
-          status: "ACTIVE",
-          createdAt: new Date().toISOString(),
-          avatarUrl: `https://api.dicebear.com/7.x/initials/svg?seed=${role}&backgroundColor=1A5F7A`,
-        };
-        set({ user: mockUser });
-      }
-    });
+    return get().login(email, "demo123").then(() => undefined);
   },
 }));

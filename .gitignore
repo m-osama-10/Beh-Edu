@@ -106,3 +106,6 @@ Caddyfile
 .data/
 tool-results/
 server.log
+
+# Local-only files (secrets for deploy)
+vercel-env-local.md

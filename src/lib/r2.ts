@@ -31,9 +31,9 @@ const R2_ENDPOINT =
 const R2_PUBLIC_URL = process.env.R2_PUBLIC_URL;
 
 if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY) {
-  console.warn(
-    "⚠️ R2 environment variables not set. Video storage will not work.",
-  );
+  // Not an error: the app automatically falls back to local-disk storage
+  // (.data/uploads) served through /api/storage/put + /api/files.
+  console.info("ℹ️ R2 not configured — using local disk storage mode.");
 }
 
 export const r2Client = new S3Client({

@@ -15,7 +15,9 @@ import { getSessionUser } from "@/lib/session";
 import { sanitizeKey, localPathForKey, LOCAL_STORAGE_ROOT } from "@/lib/storage";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+// Vercel serverless limit (Hobby plan caps at 60s; larger uploads stream
+// from the browser directly to R2 in production, so this is only a fallback)
+export const maxDuration = 60;
 
 export async function PUT(
   request: NextRequest,

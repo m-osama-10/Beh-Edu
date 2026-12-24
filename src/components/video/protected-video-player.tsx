@@ -335,6 +335,7 @@ export function ProtectedVideoPlayer({
   };
 
   const formatTime = (sec: number) => {
+    if (!Number.isFinite(sec) || sec < 0) return "0:00";
     const m = Math.floor(sec / 60);
     const s = Math.floor(sec % 60);
     return `${m}:${s.toString().padStart(2, "0")}`;
@@ -430,11 +431,11 @@ export function ProtectedVideoPlayer({
         >
           <div
             className="absolute right-0 h-full rounded-full bg-brand-gradient"
-            style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }}
+            style={{ width: `${duration && Number.isFinite(duration) ? Math.min(100, (currentTime / duration) * 100) : 0}%` }}
           />
           <div
             className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-white shadow opacity-0 group-hover/seek:opacity-100"
-            style={{ right: `calc(${duration ? (currentTime / duration) * 100 : 0}% - 6px)` }}
+            style={{ right: `calc(${duration && Number.isFinite(duration) ? Math.min(100, (currentTime / duration) * 100) : 0}% - 6px)` }}
           />
         </div>
 
@@ -475,7 +476,7 @@ export function ProtectedVideoPlayer({
             {/* Data consumption */}
             <div className="hidden items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-[10px] text-white sm:flex">
               {dataSaverMode ? <Leaf className="h-3 w-3 text-emerald-400" /> : <Wifi className="h-3 w-3" />}
-              <span className="tabular-nums">{watchedMB.toFixed(1)} MB</span>
+              <span className="tabular-nums">{(Number.isFinite(watchedMB) ? watchedMB : 0).toFixed(1)} MB</span>
             </div>
 
             {/* Speed selector */}

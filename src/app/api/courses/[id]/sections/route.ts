@@ -20,8 +20,7 @@ export async function GET(
     const sections = await Promise.all(
       sectionsResult.rows.map(async (section: any) => {
         const lessonsResult = await query(`
-          SELECT
-            l.*,
+          SELECT l.*,
             COALESCE(
               (SELECT json_agg(row_to_json(v)) FROM videos v WHERE v.lesson_id = l.id),
               '[]'::json
@@ -31,18 +30,24 @@ export async function GET(
               '[]'::json
             ) AS attachments,
             COALESCE(
-              (SELECT json_agg(row_to_json(q_) FROM (
-                SELECT q.*, COALESCE(
-                  (SELECT json_agg(row_to_json(qs_) FROM (
-                    SELECT qs.*, COALESCE(
-                      (SELECT json_agg(row_to_json(an)) FROM answers an WHERE an.question_id = qs.id),
-                      '[]'::json
-                    ) AS answers
-                    FROM questions qs WHERE qs.quiz_id = q.id ORDER BY qs.sort_order
-                  )) FROM questions qs WHERE qs.quiz_id = q.id
-                ), '[]'::json) AS questions
-                FROM quizzes q WHERE q.lesson_id = l.id
-              )),
+              (SELECT json_agg(row_to_json(q)) FROM (
+                 SELECT quiz.*,
+                        COALESCE(
+                          (SELECT json_agg(row_to_json(qq)) FROM (
+                             SELECT qs.*,
+                                    COALESCE(
+                                      (SELECT json_agg(row_to_json(an)) FROM answers an WHERE an.question_id = qs.id),
+                                      '[]'::json
+                                    ) AS answers
+                             FROM questions qs
+                             WHERE qs.quiz_id = quiz.id
+                             ORDER BY qs.sort_order
+                           ) qq),
+                          '[]'::json
+                        ) AS questions
+                 FROM quizzes quiz
+                 WHERE quiz.lesson_id = l.id
+               ) q),
               '[]'::json
             ) AS quizzes
           FROM lessons l

@@ -60,7 +60,8 @@ export function adaptDbCourse(raw: Row): Course {
           name: str(grade.name),
           nameEn: str(grade.name_en),
           level: str(grade.level),
-        } as Course["grade"])
+          sortOrder: num(grade.level),
+        } as unknown as Course["grade"])
       : undefined,
     title: str(raw.title),
     slug: str(raw.slug, str(raw.id)),
